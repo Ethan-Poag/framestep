@@ -1,0 +1,31 @@
+[package]
+name = "framestep"
+version = "0.1.0"
+edition = "2021"
+description = "Frame-accurate video player for whale behavior research"
+default-run = "framestep"
+
+[lib]
+name = "framestep"
+path = "src/lib.rs"
+
+[[bin]]
+name = "framestep"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui_dock = "0.23"
+ffmpeg-next = "9.1"
+cpal = "0.18"
+rfd = "0.18"
+
+[profile.release]
+opt-level = 3
+debug = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.test]
+opt-level = 3
