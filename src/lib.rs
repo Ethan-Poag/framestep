@@ -7,6 +7,7 @@ pub mod annotations;
 pub mod app;
 pub mod browser;
 pub mod cli;
+pub mod dewarp;
 pub mod editor;
 pub mod export;
 pub mod flags;
