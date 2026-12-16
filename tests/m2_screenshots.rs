@@ -119,6 +119,7 @@ fn capture_saves_stamped_native_crop_and_reloads() {
     assert_eq!(stamp.role, framestep::annotations::Role::Stamp);
     match &stamp.kind {
         framestep::annotations::Kind::Text { text, .. } => assert_eq!(text, "cfr30_gop12_bframes  3s  frame10"),
+        other => panic!("stamp must be a text object, got {other:?}"),
     }
     // files on disk: pristine crop at native resolution, no stamp burned into it
     let proj = app.st.project.clone().unwrap();
