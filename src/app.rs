@@ -3,6 +3,8 @@
 use crate::browser::{default_start_dir, FolderBrowser};
 use crate::player::Player;
 use crate::playback::SPEEDS;
+use crate::shots::AutoReturn;
+use crate::state_shots::{CaptureState, ShotEntry};
 use crate::ui::{default_layout, Tab, Viewer};
 use egui_dock::{DockArea, DockState};
 use std::path::PathBuf;
@@ -34,11 +36,44 @@ pub struct AppState {
     pub player: Option<Player>,
     pub focus_mode: FocusMode,
     folder_dialog: Option<Receiver<Option<PathBuf>>>,
+    // ---- screenshots (M2) ----
+    pub project: Option<crate::project::Project>,
+    pub shots: Vec<ShotEntry>,
+    pub selected: Option<usize>,
+    pub capture: CaptureState,
+    pub auto_return: AutoReturn,
+    /// Seconds (egui time) of the current frame; used for timers and toasts.
+    pub now: f64,
+    pub toast: Option<(String, f64)>,
+    /// Where the video was drawn last frame (screen coordinates) - used by tests/automation.
+    pub video_rect: Option<egui::Rect>,
+    pub tex_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
+    pub tile_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
+    pub confirm_delete: Option<usize>,
+    /// Region being dragged while capturing: (press, current) in screen coordinates.
+    pub capture_drag: Option<(egui::Pos2, egui::Pos2)>,
 }
 
 impl AppState {
+    /// Advance time-based behaviour: the auto-return to the tile grid and toast expiry.
+    pub fn update_timers(&mut self, now: f64) {
+        self.now = now;
+        if self.auto_return.expired(now) {
+            self.focus_mode = FocusMode::TileGrid;
+        }
+        if matches!(&self.toast, Some((_, t)) if *t < now) {
+            self.toast = None;
+        }
+    }
+
     pub fn open_video(&mut self, path: PathBuf) {
         self.player = Some(Player::open(&self.ctx, path));
+        self.capture = CaptureState::Idle;
+        self.auto_return.cancel();
+        self.load_project_for_player();
+        if self.shots.is_empty() && self.focus_mode != FocusMode::VideoOnly {
+            self.focus_mode = FocusMode::VideoOnly;
+        }
     }
 
     /// Native folder dialog on a helper thread so the UI keeps running.
@@ -60,7 +95,7 @@ impl AppState {
 
 pub struct FrameStepApp {
     dock: DockState<Tab>,
-    st: AppState,
+    pub st: AppState,
 }
 
 impl FrameStepApp {
@@ -77,6 +112,18 @@ impl FrameStepApp {
             player: None,
             focus_mode: FocusMode::VideoOnly,
             folder_dialog: None,
+            project: None,
+            shots: vec![],
+            selected: None,
+            capture: CaptureState::Idle,
+            auto_return: AutoReturn::default(),
+            now: 0.0,
+            toast: None,
+            video_rect: None,
+            tex_cache: Default::default(),
+            tile_cache: Default::default(),
+            confirm_delete: None,
+            capture_drag: None,
         };
         if let Some(v) = video {
             st.open_video(crate::clean_canonical(&v));
@@ -92,6 +139,12 @@ impl FrameStepApp {
             return;
         }
         use egui::Key;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.st.capture == CaptureState::Armed {
+            self.st.cancel_capture();
+        }
+        if ctx.input(|i| i.key_pressed(Key::S) && !i.modifiers.any()) {
+            self.st.begin_capture();
+        }
         let Some(p) = self.st.player.as_mut() else { return };
         if !p.ready() {
             return;
@@ -155,6 +208,12 @@ impl eframe::App for FrameStepApp {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
+        let now = ctx.input(|i| i.time);
+        self.st.update_timers(now);
+        if self.st.auto_return.pending() || self.st.toast.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        self.st.gc_textures(&ctx);
         self.hotkeys(&ctx);
         if let Some(p) = self.st.player.as_mut() {
             p.tick();
@@ -189,6 +248,7 @@ impl eframe::App for FrameStepApp {
                     ui.label("Home / End  first / last frame");
                     ui.label("[ / ]  slower / faster");
                     ui.label("M  audio on / off");
+                    ui.label("S  take a screenshot (drag a rectangle; Esc cancels)");
                     ui.label("Drag the panel titles to rearrange the layout.");
                 });
             });

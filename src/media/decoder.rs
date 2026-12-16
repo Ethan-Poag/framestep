@@ -104,7 +104,8 @@ pub struct FrameDecoder {
 }
 
 /// Scan all packets of the best video stream. Returns (stream index, time base, packets).
-fn scan_packets(path: &Path) -> Result<(usize, TimeBase, Vec<PacketInfo>)> {
+fn scan_packets(path: &Path, progress: &mut dyn FnMut(f32)) -> Result<(usize, TimeBase, Vec<PacketInfo>)> {
+    let total = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0).max(1) as f32;
     let mut ictx = ffmpeg::format::input(&path).map_err(err("open"))?;
     let (si, tb) = {
         let s = ictx
@@ -115,7 +116,12 @@ fn scan_packets(path: &Path) -> Result<(usize, TimeBase, Vec<PacketInfo>)> {
         (s.index(), TimeBase::new(tb.numerator() as i64, tb.denominator() as i64))
     };
     let mut pkts = Vec::new();
+    let mut count = 0u32;
     for (stream, packet) in ictx.packets() {
+        count += 1;
+        if count % 256 == 0 && packet.position() > 0 {
+            progress((packet.position() as f32 / total).min(1.0));
+        }
         if stream.index() != si {
             continue;
         }
@@ -130,8 +136,13 @@ fn scan_packets(path: &Path) -> Result<(usize, TimeBase, Vec<PacketInfo>)> {
 
 impl FrameDecoder {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_progress(path, &mut |_| {})
+    }
+
+    /// Like `open`, reporting the packet-scan progress (0..1).
+    pub fn open_with_progress(path: &Path, progress: &mut dyn FnMut(f32)) -> Result<Self> {
         super::init();
-        let (si, tb, pkts) = scan_packets(path)?;
+        let (si, tb, pkts) = scan_packets(path, progress)?;
         let index = Arc::new(VideoIndex::build(tb, &pkts));
         let ictx = ffmpeg::format::input(&path).map_err(err("open"))?;
         let has_audio = ictx.streams().best(ffmpeg::media::Type::Audio).is_some();

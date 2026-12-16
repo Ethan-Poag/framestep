@@ -26,6 +26,8 @@ pub struct Player {
     pub audio_enabled: bool,
     pub audio_status: String,
     pub error: Option<String>,
+    /// Fraction of the file scanned while indexing (0..1).
+    pub index_progress: f32,
     /// While dragging the scrubber: whether to resume playing on release.
     resume_after_scrub: Option<bool>,
     /// Frame to jump to as soon as the index is ready (`--frame N` on the command line).
@@ -60,6 +62,7 @@ impl Player {
             audio_enabled: true,
             audio_status,
             error: None,
+            index_progress: 0.0,
             resume_after_scrub: None,
             goto_on_open: None,
             ctx: ctx.clone(),
@@ -194,6 +197,7 @@ impl Player {
                     self.goto_frame(n);
                 }
                 Event::OpenFailed(e) => self.error = Some(e),
+                Event::Progress(p) => self.index_progress = p,
                 Event::Frame(f) => {
                     self.shown = Some(f);
                 }

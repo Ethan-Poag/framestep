@@ -2,11 +2,16 @@
 //! folder browsing and the egui application. The binary in `main.rs` is a thin wrapper;
 //! the headless frame-accuracy tests in `tests/` use the same `media` module.
 
+pub mod annotations;
 pub mod app;
 pub mod browser;
 pub mod media;
 pub mod playback;
 pub mod player;
+pub mod project;
+pub mod render;
+pub mod shots;
+pub mod state_shots;
 pub mod ui;
 
 /// Video file extensions shown in the folder browser (lower case, no dot).

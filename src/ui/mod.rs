@@ -2,6 +2,8 @@
 
 pub mod browser_panel;
 pub mod focus;
+pub mod shot_view;
+pub mod tiles;
 pub mod timeline;
 pub mod tools;
 

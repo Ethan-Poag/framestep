@@ -17,6 +17,7 @@ enum Cmd {
 pub enum Event {
     Opened { info: VideoInfo, index: Arc<VideoIndex> },
     OpenFailed(String),
+    Progress(f32),
     Frame(Arc<Frame>),
     Error { frame: usize, message: String },
 }
@@ -35,7 +36,14 @@ impl VideoWorker {
         let handle = std::thread::Builder::new()
             .name("framestep-decode".into())
             .spawn(move || {
-                let mut dec = match FrameDecoder::open(&path) {
+                let mut last = std::time::Instant::now();
+                let mut dec = match FrameDecoder::open_with_progress(&path, &mut |p| {
+                    if last.elapsed().as_millis() > 80 {
+                        last = std::time::Instant::now();
+                        let _ = ev_tx.send(Event::Progress(p));
+                        wake();
+                    }
+                }) {
                     Ok(d) => d,
                     Err(e) => {
                         let _ = ev_tx.send(Event::OpenFailed(e));

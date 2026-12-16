@@ -1,0 +1,18 @@
+# Milestone 2 GUI scenario: capture -> screenshot view -> 20 s auto-return -> tiles -> reopen.
+# Expects /tmp/fs_m2 to contain ntsc2997_opengop.mp4 and no .framestep folder.
+sleep 6
+focus
+click 700 40
+key s
+sleep 1
+drag 500 200 900 450
+sleep 1
+shot $OUT_capture.png
+sleep 22
+shot $OUT_autoreturn.png
+click 400 200
+sleep 1
+shot $OUT_opened_tile.png
+click 437 65
+sleep 1
+shot $OUT_video_and_last.png

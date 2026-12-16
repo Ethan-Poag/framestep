@@ -1,0 +1,15 @@
+# Same as m2_capture but shorter wait; wine window content is offset by its frame.
+offset 4 30
+sleep 14
+focus
+click 700 40
+key s
+sleep 1
+drag 500 200 900 450
+sleep 2
+shot $OUT_capture.png
+sleep 22
+shot $OUT_autoreturn.png
+click 400 200
+sleep 2
+shot $OUT_opened_tile.png

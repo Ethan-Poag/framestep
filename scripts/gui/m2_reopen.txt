@@ -1,0 +1,6 @@
+# Reopen the video from the previous scenario: screenshots must come back from .framestep.
+sleep 6
+focus
+click 641 65
+sleep 1
+shot $OUT_reopened_tiles.png
