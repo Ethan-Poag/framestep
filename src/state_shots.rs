@@ -95,11 +95,31 @@ impl AppState {
         self.project = Some(project);
         self.shots.push(ShotEntry { meta: shot, image: Some(Arc::new(pristine)), rev: 0 });
         let idx = self.shots.len() - 1;
-        self.selected = Some(idx);
+        self.select_shot(idx);
         self.focus_mode = FocusMode::ScreenshotOnly;
         self.capture = CaptureState::Idle;
         self.auto_return.start(now, AUTO_RETURN_SECS);
         Ok(idx)
+    }
+
+    /// Make screenshot `idx` the current one (saves pending edits, clears the selection).
+    pub fn select_shot(&mut self, idx: usize) {
+        if self.selected != Some(idx) {
+            self.flush_dirty();
+            self.editor.selected = None;
+            self.editor.draft = None;
+        }
+        self.selected = Some(idx);
+    }
+
+    /// Export every screenshot of the open video (or of the whole folder) flattened.
+    pub fn export_all(&mut self, whole_folder: bool, jpeg: bool, dir: &std::path::Path) -> Result<usize, String> {
+        self.flush_dirty();
+        let project = self.project.clone().ok_or("no project")?;
+        let video = self.player.as_ref().map(|p| p.file_name.clone());
+        let shots = project.load_shots(if whole_folder { None } else { video.as_deref() });
+        let (done, errors) = crate::project::export_batch(&project, &shots, jpeg, 92, dir);
+        if errors.is_empty() { Ok(done.len()) } else { Err(format!("{} exported, {} failed: {}", done.len(), errors.len(), errors[0])) }
     }
 
     pub fn ensure_image(&mut self, idx: usize) -> Option<Arc<RgbaImage>> {
@@ -135,6 +155,9 @@ impl AppState {
         if let Some(pr) = &self.project {
             pr.delete_shot(&self.shots[idx].meta.id);
         }
+        self.flush_dirty();
+        self.editor.selected = None;
+        self.editor.histories.remove(&self.shots[idx].meta.id);
         self.shots.remove(idx);
         self.selected = if self.shots.is_empty() { None } else { Some(idx.min(self.shots.len() - 1)) };
         if self.shots.is_empty() {
@@ -144,6 +167,7 @@ impl AppState {
 
     /// Export one screenshot flattened to `<dir>/<id>.png|jpg`. Returns the written path.
     pub fn export_shot(&mut self, idx: usize, jpeg: bool, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.flush_dirty();
         let img = self.flattened(idx).ok_or("cannot load image")?;
         let bytes = render::encode(&img, jpeg, 92)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

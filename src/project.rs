@@ -105,3 +105,26 @@ impl Project {
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
+
+/// Flatten and write several screenshots of this project to `dir`. Returns (written, errors).
+pub fn export_batch(project: &Project, shots: &[Shot], jpeg: bool, quality: u8, dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    let mut done = vec![];
+    let mut errors = vec![];
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return (done, vec![format!("cannot create {}: {e}", dir.display())]);
+    }
+    for s in shots {
+        let r = project
+            .load_shot_image(&s.id)
+            .and_then(|img| crate::render::encode(&crate::render::render(&img, &s.annotations), jpeg, quality))
+            .and_then(|bytes| {
+                let path = dir.join(format!("{}.{}", s.id, if jpeg { "jpg" } else { "png" }));
+                std::fs::write(&path, bytes).map(|_| path).map_err(|e| e.to_string())
+            });
+        match r {
+            Ok(p) => done.push(p),
+            Err(e) => errors.push(format!("{}: {e}", s.id)),
+        }
+    }
+    (done, errors)
+}

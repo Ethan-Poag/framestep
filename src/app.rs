@@ -50,6 +50,8 @@ pub struct AppState {
     pub tex_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
     pub tile_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
     pub confirm_delete: Option<usize>,
+    pub editor: crate::editor::Editor,
+    pub export_jpeg: bool,
     /// Region being dragged while capturing: (press, current) in screen coordinates.
     pub capture_drag: Option<(egui::Pos2, egui::Pos2)>,
 }
@@ -58,6 +60,7 @@ impl AppState {
     /// Advance time-based behaviour: the auto-return to the tile grid and toast expiry.
     pub fn update_timers(&mut self, now: f64) {
         self.now = now;
+        self.flush_dirty_if_idle(now);
         if self.auto_return.expired(now) {
             self.focus_mode = FocusMode::TileGrid;
         }
@@ -123,6 +126,8 @@ impl FrameStepApp {
             tex_cache: Default::default(),
             tile_cache: Default::default(),
             confirm_delete: None,
+            editor: Default::default(),
+            export_jpeg: false,
             capture_drag: None,
         };
         if let Some(v) = video {
@@ -135,12 +140,38 @@ impl FrameStepApp {
     }
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
+        use egui::Key;
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        use egui::Key;
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.st.capture == CaptureState::Armed {
             self.st.cancel_capture();
+        }
+        // annotation editing shortcuts (screenshot view only)
+        if self.st.focus_mode == FocusMode::ScreenshotOnly {
+            if let Some(idx) = self.st.selected.filter(|&i| i < self.st.shots.len()) {
+                let (undo, redo, del, esc) = ctx.input(|i| {
+                    (
+                        i.key_pressed(Key::Z) && i.modifiers.command && !i.modifiers.shift,
+                        (i.key_pressed(Key::Y) && i.modifiers.command) || (i.key_pressed(Key::Z) && i.modifiers.command && i.modifiers.shift),
+                        i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+                        i.key_pressed(Key::Escape),
+                    )
+                });
+                if undo {
+                    self.st.undo(idx);
+                }
+                if redo {
+                    self.st.redo(idx);
+                }
+                if del {
+                    self.st.delete_selected(idx);
+                }
+                if esc {
+                    self.st.editor.selected = None;
+                    self.st.editor.tool = crate::editor::Tool::Select;
+                }
+            }
         }
         if ctx.input(|i| i.key_pressed(Key::S) && !i.modifiers.any()) {
             self.st.begin_capture();

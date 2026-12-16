@@ -45,7 +45,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
         }
     });
     if let Some(i) = open {
-        st.selected = Some(i);
+        st.select_shot(i);
         st.focus_mode = FocusMode::ScreenshotOnly;
         st.auto_return.cancel();
     }

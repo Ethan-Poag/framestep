@@ -35,7 +35,7 @@ pub fn default_layout() -> DockState<Tab> {
     let surface = dock.main_surface_mut();
     let [centre, _timeline] = surface.split_below(NodeIndex::root(), 0.80, vec![Tab::Timeline]);
     let [centre, _browser] = surface.split_left(centre, 0.22, vec![Tab::Browser]);
-    let [_centre, _tools] = surface.split_right(centre, 0.80, vec![Tab::Tools]);
+    let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools]);
     dock
 }
 

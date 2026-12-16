@@ -10,6 +10,7 @@ Step file lines (# comments allowed):
   move X Y             move pointer
   click X Y [button]   click (button 1 default, 3 = right)
   dclick X Y           double click
+  path X1 Y1 X2 Y2 ... press at the first point, move through the others, release
   drag X1 Y1 X2 Y2     press at 1, move in steps, release at 2
   key NAME [mods]      key press, e.g. `key space`, `key s`, `key Left shift`, mods: shift,ctrl,alt
   type TEXT            type characters
@@ -108,10 +109,17 @@ def main():
                 time.sleep(0.1); button(1, False); time.sleep(0.2)
             elif op == "offset": OFF[0], OFF[1] = int(p[1]), int(p[2])
             elif op == "focus": focus_largest_window()
+            elif op == "path":
+                pts = [float(v) for v in p[1:]]
+                pts = list(zip(pts[0::2], pts[1::2]))
+                move(*pts[0]); time.sleep(0.1); button(1, True); time.sleep(0.1)
+                for q in pts[1:]:
+                    move(*q); time.sleep(0.05)
+                time.sleep(0.1); button(1, False); time.sleep(0.2)
             elif op == "key": key(p[1], p[2:])
             elif op == "type":
                 for ch in line[len("type "):]:
-                    key({" ": "space"}.get(ch, ch))
+                    key({" ": "space"}.get(ch, ch.lower()), ["shift"] if ch.isupper() else [])
             elif op == "shot":
                 p[1] = p[1].replace("$OUT", os.environ.get("OUT", "/tmp/shot"))
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "x11grab", "-video_size", f"{W}x{H}",

@@ -5,6 +5,7 @@
 pub mod annotations;
 pub mod app;
 pub mod browser;
+pub mod editor;
 pub mod media;
 pub mod playback;
 pub mod player;

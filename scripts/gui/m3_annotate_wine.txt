@@ -1,0 +1,36 @@
+offset 4 30
+# Milestone 3 GUI scenario: capture, draw every tool with the mouse, type text, select+move, undo, export.
+sleep 14
+focus
+click 700 40
+key s
+sleep 2
+drag 330 140 1110 580
+sleep 2
+click 700 300          # click the image: keeps the screenshot open, selects nothing
+click 1254 121         # Rectangle tool
+drag 400 250 560 380
+click 1254 151         # Ellipse
+drag 600 200 760 330
+click 1254 181         # Arrow
+drag 800 500 700 380
+click 1254 241         # Freehand
+path 900 250 940 300 980 260 1020 310 1060 270
+click 1254 271         # Text tool
+click 350 560
+sleep 0.5
+key a ctrl
+type Whale
+sleep 0.5
+shot $OUT_annotated.png
+click 1254 91          # Select tool
+click 400 300          # rectangle left edge (selects it)
+drag 400 300 440 340   # move the rectangle
+sleep 0.5
+shot $OUT_moved.png
+key z ctrl             # undo the move
+sleep 0.5
+shot $OUT_undo.png
+click 782 94           # Export PNG
+sleep 2
+shot $OUT_exported_toast.png
