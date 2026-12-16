@@ -1,0 +1,103 @@
+//! Flag behaviour of `AppState`: add / edit / delete / navigate, persisted in `.framestep`.
+
+use crate::app::AppState;
+use crate::flags::{Flags, VideoData};
+
+impl AppState {
+    /// Load the flags of the open video (called when a video is opened).
+    pub fn load_flags(&mut self) {
+        self.flags = Flags::default();
+        self.flag_editing = None;
+        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        if let Some(vd) = pr.load_video_data(&p.file_name) {
+            self.flags = Flags::from_vec(vd.flags);
+            self.saved_frame_count = vd.frame_count;
+        } else {
+            self.saved_frame_count = 0;
+        }
+    }
+
+    /// Once the index is known: warn if the video differs from when the flags were saved.
+    pub fn check_flags_against_video(&mut self) {
+        let n = self.player.as_ref().map(|p| p.frame_count()).unwrap_or(0);
+        if n > 0 && self.saved_frame_count > 0 && self.saved_frame_count != n && !self.flags.items.is_empty() {
+            self.toast(format!("This video has {n} frames but its flags were saved for {} - flags may be misplaced", self.saved_frame_count));
+        }
+        self.saved_frame_count = if n > 0 { n } else { self.saved_frame_count };
+    }
+
+    fn save_flags(&mut self) {
+        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        let vd = VideoData { version: 1, file: p.file_name.clone(), frame_count: p.frame_count().max(self.saved_frame_count), flags: self.flags.items.clone() };
+        if let Err(e) = pr.save_video_data(&vd) {
+            let m = format!("Cannot save flags: {e}");
+            self.toast(m);
+        }
+    }
+
+    pub fn frame_time(&self, frame: usize) -> f64 {
+        self.player.as_ref().and_then(|p| p.index.as_ref()).map(|i| i.table.time_secs(frame.min(i.frame_count().saturating_sub(1)))).unwrap_or(0.0)
+    }
+
+    /// Add a flag at the frame currently shown. Returns its id.
+    pub fn add_flag_here(&mut self, label: &str) -> Option<u32> {
+        let p = self.player.as_ref()?;
+        if !p.ready() {
+            return None;
+        }
+        let frame = p.display_frame();
+        self.add_flag_at(frame, label)
+    }
+
+    pub fn add_flag_at(&mut self, frame: usize, label: &str) -> Option<u32> {
+        let time = self.frame_time(frame);
+        let id = self.flags.add(frame, time, label);
+        self.save_flags();
+        Some(id)
+    }
+
+    pub fn rename_flag(&mut self, id: u32, label: &str) {
+        if self.flags.rename(id, label) {
+            self.save_flags();
+        }
+    }
+
+    pub fn set_flag_color(&mut self, id: u32, color: [u8; 4]) {
+        if let Some(f) = self.flags.get_mut(id) {
+            f.color = color;
+            self.save_flags();
+        }
+    }
+
+    pub fn delete_flag(&mut self, id: u32) {
+        if self.flags.remove(id).is_some() {
+            if self.flag_editing == Some(id) {
+                self.flag_editing = None;
+            }
+            self.save_flags();
+        }
+    }
+
+    /// Pause and show the flag's frame.
+    pub fn jump_to_flag(&mut self, id: u32) {
+        let Some(frame) = self.flags.get(id).map(|f| f.frame) else { return };
+        if let Some(p) = self.player.as_mut() {
+            p.pause();
+            p.goto_frame(frame);
+        }
+    }
+
+    pub fn next_flag(&mut self) -> Option<u32> {
+        let cur = self.player.as_ref()?.display_frame();
+        let id = self.flags.next_after(cur)?.id;
+        self.jump_to_flag(id);
+        Some(id)
+    }
+
+    pub fn prev_flag(&mut self) -> Option<u32> {
+        let cur = self.player.as_ref()?.display_frame();
+        let id = self.flags.prev_before(cur)?.id;
+        self.jump_to_flag(id);
+        Some(id)
+    }
+}

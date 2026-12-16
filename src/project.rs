@@ -96,6 +96,21 @@ impl Project {
         shots
     }
 
+    /// `.framestep/videos/<file>.json`
+    pub fn video_json(&self, video_file: &str) -> PathBuf {
+        self.videos_dir().join(format!("{}.json", crate::shots::sanitize(video_file)))
+    }
+
+    pub fn load_video_data(&self, video_file: &str) -> Option<crate::flags::VideoData> {
+        let bytes = std::fs::read(self.video_json(video_file)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn save_video_data(&self, data: &crate::flags::VideoData) -> io::Result<()> {
+        let json = serde_json::to_vec_pretty(data).map_err(io::Error::other)?;
+        atomic_write(&self.video_json(&data.file), &json)
+    }
+
     pub fn delete_shot(&self, id: &str) {
         let _ = std::fs::remove_file(self.shot_png(id));
         let _ = std::fs::remove_file(self.shot_json(id));

@@ -6,12 +6,14 @@ pub mod annotations;
 pub mod app;
 pub mod browser;
 pub mod editor;
+pub mod flags;
 pub mod media;
 pub mod playback;
 pub mod player;
 pub mod project;
 pub mod render;
 pub mod shots;
+pub mod state_flags;
 pub mod state_shots;
 pub mod ui;
 

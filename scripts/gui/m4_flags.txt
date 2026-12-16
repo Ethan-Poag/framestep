@@ -1,0 +1,32 @@
+# Milestone 4 GUI scenario: add flags with F, name them, show them on the timeline, navigate, restart.
+sleep 6
+focus
+click 700 300
+key f
+sleep 1
+type breach
+key Return
+sleep 0.5
+key Right shift
+key Right shift
+key f
+sleep 1
+type tail slap
+key Return
+sleep 0.5
+click 1265 37          # "Flags" tab in the right panel
+sleep 0.5
+shot $OUT_flags_added.png
+key Home
+sleep 0.5
+key period             # next flag
+sleep 1
+shot $OUT_next_flag.png
+key period
+sleep 1
+key comma              # previous flag
+sleep 1
+shot $OUT_prev_flag.png
+click 459 683 3         # right-click on the first flag marker (context menu)
+sleep 0.5
+shot $OUT_context_menu.png

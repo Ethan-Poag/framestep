@@ -1,6 +1,7 @@
 //! Dockable panels. Each panel is a `Tab`; `egui_dock` handles drag/drop/resizing.
 
 pub mod browser_panel;
+pub mod flags_panel;
 pub mod focus;
 pub mod shot_view;
 pub mod tiles;
@@ -15,6 +16,7 @@ pub enum Tab {
     Browser,
     Focus,
     Tools,
+    Flags,
     Timeline,
 }
 
@@ -24,6 +26,7 @@ impl Tab {
             Tab::Browser => "Folder",
             Tab::Focus => "Focus window",
             Tab::Tools => "Annotation tools",
+            Tab::Flags => "Flags",
             Tab::Timeline => "Timeline",
         }
     }
@@ -35,7 +38,7 @@ pub fn default_layout() -> DockState<Tab> {
     let surface = dock.main_surface_mut();
     let [centre, _timeline] = surface.split_below(NodeIndex::root(), 0.80, vec![Tab::Timeline]);
     let [centre, _browser] = surface.split_left(centre, 0.22, vec![Tab::Browser]);
-    let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools]);
+    let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools, Tab::Flags]);
     dock
 }
 
@@ -59,6 +62,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Browser => browser_panel::show(ui, self.st),
             Tab::Focus => focus::show(ui, self.st),
             Tab::Tools => tools::show(ui, self.st),
+            Tab::Flags => flags_panel::show(ui, self.st),
             Tab::Timeline => timeline::show(ui, self.st),
         }
     }

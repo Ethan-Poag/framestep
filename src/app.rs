@@ -52,6 +52,15 @@ pub struct AppState {
     pub confirm_delete: Option<usize>,
     pub editor: crate::editor::Editor,
     pub export_jpeg: bool,
+    // ---- flags (M4) ----
+    pub flags: crate::flags::Flags,
+    pub flag_editing: Option<u32>,
+    pub saved_frame_count: usize,
+    /// Flag that a right-click on the timeline refers to (marker under the pointer).
+    pub flag_ctx: Option<u32>,
+    pub flag_ctx_frame: usize,
+    pub flag_edit_focus: bool,
+    pub flags_checked: bool,
     /// Region being dragged while capturing: (press, current) in screen coordinates.
     pub capture_drag: Option<(egui::Pos2, egui::Pos2)>,
 }
@@ -60,6 +69,10 @@ impl AppState {
     /// Advance time-based behaviour: the auto-return to the tile grid and toast expiry.
     pub fn update_timers(&mut self, now: f64) {
         self.now = now;
+        if !self.flags_checked && self.player.as_ref().map(|p| p.ready()).unwrap_or(false) {
+            self.flags_checked = true;
+            self.check_flags_against_video();
+        }
         self.flush_dirty_if_idle(now);
         if self.auto_return.expired(now) {
             self.focus_mode = FocusMode::TileGrid;
@@ -74,6 +87,8 @@ impl AppState {
         self.capture = CaptureState::Idle;
         self.auto_return.cancel();
         self.load_project_for_player();
+        self.load_flags();
+        self.flags_checked = false;
         if self.shots.is_empty() && self.focus_mode != FocusMode::VideoOnly {
             self.focus_mode = FocusMode::VideoOnly;
         }
@@ -128,6 +143,13 @@ impl FrameStepApp {
             confirm_delete: None,
             editor: Default::default(),
             export_jpeg: false,
+            flags: Default::default(),
+            flag_editing: None,
+            saved_frame_count: 0,
+            flag_ctx: None,
+            flag_ctx_frame: 0,
+            flag_edit_focus: false,
+            flags_checked: false,
             capture_drag: None,
         };
         if let Some(v) = video {
@@ -172,6 +194,19 @@ impl FrameStepApp {
                     self.st.editor.tool = crate::editor::Tool::Select;
                 }
             }
+        }
+        let (fkey, nextf, prevf) = ctx.input(|i| (i.key_pressed(Key::F) && !i.modifiers.any(), i.key_pressed(Key::Period) && !i.modifiers.any(), i.key_pressed(Key::Comma) && !i.modifiers.any()));
+        if fkey {
+            if let Some(id) = self.st.add_flag_here("") {
+                self.st.flag_editing = Some(id);
+                self.st.flag_edit_focus = true;
+            }
+        }
+        if nextf {
+            self.st.next_flag();
+        }
+        if prevf {
+            self.st.prev_flag();
         }
         if ctx.input(|i| i.key_pressed(Key::S) && !i.modifiers.any()) {
             self.st.begin_capture();
@@ -279,6 +314,7 @@ impl eframe::App for FrameStepApp {
                     ui.label("Home / End  first / last frame");
                     ui.label("[ / ]  slower / faster");
                     ui.label("M  audio on / off");
+                    ui.label("F  add a flag at this frame; . / ,  next / previous flag");
                     ui.label("S  take a screenshot (drag a rectangle; Esc cancels)");
                     ui.label("Drag the panel titles to rearrange the layout.");
                 });

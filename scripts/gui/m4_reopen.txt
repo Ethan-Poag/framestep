@@ -1,0 +1,6 @@
+# Reopen: the flags must be back.
+sleep 6
+focus
+click 1265 37
+sleep 1
+shot $OUT_reopened.png
