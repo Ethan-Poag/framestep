@@ -1,0 +1,19 @@
+# Windows exe under wine: real OS full screen (wine needs no window manager for this).
+offset 0 0
+sleep 14
+focus
+click 700 330
+key F11
+sleep 3
+move 700 450
+move 720 460
+sleep 0.6
+shot $OUT_fullscreen_overlay.png
+sleep 3.5
+shot $OUT_fullscreen_clean.png
+scroll 720 460 6
+sleep 0.5
+shot $OUT_fullscreen_zoomed.png
+key Escape
+sleep 3
+shot $OUT_restored_layout.png

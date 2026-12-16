@@ -1,0 +1,37 @@
+# v0.1.2: zoom, full screen with auto-hiding overlay, capture while zoomed in full screen, zoomed screenshot editor.
+sleep 7
+focus
+click 700 300
+scroll 600 330 8                 # wheel zoom toward the cursor in the normal layout
+shot $OUT_zoomed_video.png
+spacedrag 600 330 560 300        # Space + drag pans
+key 0                            # reset to fit
+sleep 0.5
+key F11                          # full screen
+sleep 1
+move 700 450
+move 720 460
+sleep 0.4
+shot $OUT_fullscreen_overlay.png
+sleep 3
+shot $OUT_fullscreen_clean.png   # overlay hid itself
+key Escape                       # leave full screen
+sleep 1
+shot $OUT_restored_layout.png
+key F11
+sleep 1
+scroll 720 460 6                 # zoom in full screen
+mdrag 720 460 680 430            # pan with the middle button
+key s                            # capture while zoomed in full screen
+sleep 0.5
+drag 500 300 900 560
+sleep 1
+shot $OUT_fullscreen_zoomed_capture.png
+key Escape
+sleep 1
+scroll 700 330 10                # zoom the screenshot editor
+sleep 0.5
+click 1232 121                   # Rectangle tool
+drag 560 300 760 420             # draw while zoomed
+sleep 0.5
+shot $OUT_zoomed_shot_editor.png

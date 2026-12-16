@@ -11,6 +11,9 @@ Step file lines (# comments allowed):
   click X Y [button]   click (button 1 default, 3 = right)
   dclick X Y           double click
   path X1 Y1 X2 Y2 ... press at the first point, move through the others, release
+  scroll X Y N         mouse wheel at X,Y: N notches (positive = up/zoom in)
+  mdrag X1 Y1 X2 Y2    drag with the middle button
+  spacedrag X1 Y1 X2 Y2  hold Space while dragging with the left button
   drag X1 Y1 X2 Y2     press at 1, move in steps, release at 2
   key NAME [mods]      key press, e.g. `key space`, `key s`, `key Left shift`, mods: shift,ctrl,alt
   type TEXT            type characters
@@ -109,6 +112,21 @@ def main():
                 time.sleep(0.1); button(1, False); time.sleep(0.2)
             elif op == "offset": OFF[0], OFF[1] = int(p[1]), int(p[2])
             elif op == "focus": focus_largest_window()
+            elif op == "scroll":
+                move(p[1], p[2]); n = int(p[3])
+                for _ in range(abs(n)):
+                    button(4 if n > 0 else 5, True); button(4 if n > 0 else 5, False); time.sleep(0.08)
+                time.sleep(0.3)
+            elif op in ("mdrag", "spacedrag"):
+                x1, y1, x2, y2 = map(float, p[1:5])
+                b = 2 if op == "mdrag" else 1
+                if op == "spacedrag": xtst.XTestFakeKeyEvent(dpy, keycode("space"), 1, 0); flush(); time.sleep(0.1)
+                move(x1, y1); time.sleep(0.1); button(b, True); time.sleep(0.1)
+                for i in range(1, 13):
+                    move(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12); time.sleep(0.03)
+                time.sleep(0.1); button(b, False); time.sleep(0.1)
+                if op == "spacedrag": xtst.XTestFakeKeyEvent(dpy, keycode("space"), 0, 0); flush()
+                time.sleep(0.3)
             elif op == "path":
                 pts = [float(v) for v in p[1:]]
                 pts = list(zip(pts[0::2], pts[1::2]))

@@ -38,14 +38,31 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     header(ui, rect, st, idx);
     let body = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y + 32.0), rect.max);
     let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
-    let r = fit_rect(body.shrink(6.0), iw as f32, ih as f32);
+    let pane = body.shrink(6.0);
+    // zoom toward the cursor with the wheel / pinch (display only; annotations map back through `r`)
+    let mut view = st.shot_view;
+    if ui.rect_contains_pointer(pane) {
+        let (scroll, pinch, ptr) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta(), i.pointer.hover_pos()));
+        let factor = crate::view::scroll_to_factor(scroll) * pinch;
+        if (factor - 1.0).abs() > 1e-6 {
+            if let Some(ptr) = ptr {
+                view.zoom_at(ptr, factor, pane, iw as f32, ih as f32);
+            }
+        }
+    }
+    view.clamp(pane, iw as f32, ih as f32);
+    st.shot_view = view;
+    let r = view.image_rect(pane, iw as f32, ih as f32);
     let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
     let Some(tex) = st.composite_tex(ui.ctx(), idx, nearest) else { return };
     let ts = tex.resolution_vec2();
-    ui.painter().image(tex.id(), r, UV, Color32::WHITE);
+    ui.painter_at(pane).image(tex.id(), r, UV, Color32::WHITE);
     let scale = r.width() / ts.x;
-    canvas(ui, r, scale, st, idx);
-    selection_overlay(ui, r, scale, st, idx);
+    canvas(ui, r, pane, scale, st, idx);
+    selection_overlay(ui, r, pane, scale, st, idx);
+    if view.is_zoomed() {
+        ui.painter_at(pane).text(pane.right_top() + Vec2::new(-8.0, 8.0), egui::Align2::RIGHT_TOP, format!("{:.1}x", scale), egui::FontId::monospace(12.0), Color32::from_white_alpha(190));
+    }
 
     if st.confirm_delete == Some(idx) {
         egui::Window::new("Delete screenshot?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ui.ctx(), |ui| {
@@ -107,8 +124,23 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
     }
 }
 
-fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize) {
-    let resp = ui.interact(r, ui.make_persistent_id("shot-image"), Sense::click_and_drag());
+fn canvas(ui: &mut egui::Ui, r: Rect, pane: Rect, scale: f32, st: &mut AppState, idx: usize) {
+    let resp = ui.interact(r.intersect(pane), ui.make_persistent_id("shot-image"), Sense::click_and_drag());
+    // pan: middle drag, or Space + drag (Space alone still toggles play/pause); never starts a tool
+    let space = ui.input(|i| i.key_down(egui::Key::Space));
+    let panning = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && space);
+    if panning {
+        let (iw, ih) = (st.shots[idx].meta.crop.w as f32, st.shots[idx].meta.crop.h as f32);
+        let d = ui.input(|i| i.pointer.delta());
+        let mut v = st.shot_view;
+        v.pan_by(d, pane, iw, ih);
+        st.shot_view = v;
+        if space && st.space_pending.is_some() {
+            st.space_pending = Some(true);
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        return;
+    }
     let to_img = |p: Pos2| -> Pt { [(p.x - r.min.x) / scale, (p.y - r.min.y) / scale] };
     let to_screen = |q: Pt| -> Pos2 { Pos2::new(r.min.x + q[0] * scale, r.min.y + q[1] * scale) };
     let tool = st.editor.tool;
@@ -119,7 +151,7 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
             _ => egui::CursorIcon::Crosshair,
         });
     }
-    let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.hovered();
+    let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.hovered() && !space;
     let pointer = ui.input(|i| i.pointer.latest_pos());
     let tol = 6.0 / scale;
     if pressed {
@@ -225,7 +257,7 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
     }
 }
 
-fn selection_overlay(ui: &mut egui::Ui, r: Rect, scale: f32, st: &AppState, idx: usize) {
+fn selection_overlay(ui: &mut egui::Ui, r: Rect, pane: Rect, scale: f32, st: &AppState, idx: usize) {
     let Some(i) = st.selected_ann_index(idx) else { return };
     let a: &Annotation = &st.shots[idx].meta.annotations[i];
     let short = st.short_of(idx);
@@ -235,7 +267,7 @@ fn selection_overlay(ui: &mut egui::Ui, r: Rect, scale: f32, st: &AppState, idx:
         Pos2::new(r.min.x + b[0] * scale - pad, r.min.y + b[1] * scale - pad),
         Pos2::new(r.min.x + b[2] * scale + pad, r.min.y + b[3] * scale + pad),
     );
-    let p = ui.painter_at(r.expand(12.0));
+    let p = ui.painter_at(pane.expand(6.0).intersect(r.expand(12.0)));
     let stroke = Stroke::new(1.0, Color32::from_rgb(80, 170, 255));
     // dashed outline
     for (s, e) in [(br.left_top(), br.right_top()), (br.right_top(), br.right_bottom()), (br.right_bottom(), br.left_bottom()), (br.left_bottom(), br.left_top())] {

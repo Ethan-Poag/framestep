@@ -30,10 +30,12 @@ pub enum Action {
     ViewTiles,
     ExportShot,
     OpenSettings,
+    ToggleFullscreen,
+    ResetZoom,
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 26] = [
         Action::PlayPause,
         Action::StepBack,
         Action::StepForward,
@@ -58,6 +60,8 @@ impl Action {
         Action::ViewTiles,
         Action::ExportShot,
         Action::OpenSettings,
+        Action::ToggleFullscreen,
+        Action::ResetZoom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -86,6 +90,8 @@ impl Action {
             Action::ViewTiles => "Focus: tile grid",
             Action::ExportShot => "Export current screenshot",
             Action::OpenSettings => "Open settings",
+            Action::ToggleFullscreen => "Full screen video on / off",
+            Action::ResetZoom => "Reset zoom (fit to view)",
         }
     }
 
@@ -95,7 +101,7 @@ impl Action {
             Action::Capture | Action::Cancel | Action::ExportShot => "Screenshots",
             Action::AddFlag | Action::NextFlag | Action::PrevFlag => "Flags",
             Action::Undo | Action::Redo | Action::DeleteSelected => "Annotations",
-            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings => "Window",
+            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom => "Window",
         }
     }
 
@@ -129,6 +135,8 @@ impl Action {
             Action::ViewTiles => k(Num4),
             Action::ExportShot => kc(E),
             Action::OpenSettings => kc(Comma),
+            Action::ToggleFullscreen => k(F11),
+            Action::ResetZoom => k(Num0),
         }
     }
 }
@@ -360,7 +368,7 @@ mod tests {
             let b = hk.binding(a).unwrap_or_else(|| panic!("{a:?} has no default"));
             assert!(seen.insert(b), "duplicate default binding {b:?}");
         }
-        assert_eq!(Action::ALL.len(), 24);
+        assert_eq!(Action::ALL.len(), 26);
     }
 
     #[test]

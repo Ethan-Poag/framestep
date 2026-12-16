@@ -109,6 +109,7 @@ impl AppState {
     /// Make screenshot `idx` the current one (saves pending edits, clears the selection).
     pub fn select_shot(&mut self, idx: usize) {
         if self.selected != Some(idx) {
+            self.shot_view.reset();
             self.flush_dirty();
             self.editor.selected = None;
             self.editor.draft = None;

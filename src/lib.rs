@@ -18,8 +18,10 @@ pub mod render;
 pub mod settings;
 pub mod shots;
 pub mod state_flags;
+pub mod state_view;
 pub mod state_shots;
 pub mod ui;
+pub mod view;
 
 /// Video file extensions shown in the folder browser (lower case, no dot).
 pub const VIDEO_EXTENSIONS: &[&str] = &[

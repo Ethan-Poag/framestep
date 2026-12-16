@@ -18,6 +18,8 @@ Built in Rust (egui/eframe, egui_dock, FFmpeg). Runs on Windows (the target plat
 6. **Settings** (`Ctrl+,` or File > Settings): theme, UI scale, audio default, the 20 s timer, stamp text/position/size/colour, export format and folder,
    annotation defaults and **all hotkeys**. Panel layout and last folder are remembered.
 
+**Zoom**: scroll wheel zooms toward the cursor (also in the screenshot editor), middle-drag or Space+drag pans, `0` / *Fit* resets. **Full screen**: `F11`, the *Full screen* button or double-click the video; `Esc` leaves.
+
 The focus window has four modes (Video / Video + last screenshot / Screenshot / Tile grid; keys `1`-`4`). Drag panel titles to rearrange the layout.
 
 ## Documentation

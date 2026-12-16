@@ -2,6 +2,7 @@
 
 pub mod browser_panel;
 pub mod flags_panel;
+pub mod fullscreen;
 pub mod focus;
 pub mod settings_window;
 pub mod shot_view;

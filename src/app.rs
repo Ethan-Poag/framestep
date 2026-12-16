@@ -99,6 +99,16 @@ pub struct AppState {
     pub flags_checked: bool,
     /// Region being dragged while capturing: (press, current) in screen coordinates.
     pub capture_drag: Option<(egui::Pos2, egui::Pos2)>,
+    // ---- zoom / full screen (v0.1.2) ----
+    /// Display-only zoom/pan of the video in the normal layout, of the screenshot editor, and of the full-screen video.
+    pub video_view: crate::view::ViewTransform,
+    pub shot_view: crate::view::ViewTransform,
+    pub fs_view: crate::view::ViewTransform,
+    pub fullscreen: bool,
+    /// Time of the last mouse activity in full screen (the overlay hides ~2 s after it).
+    pub fs_last_activity: f64,
+    /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
+    pub space_pending: Option<bool>,
 }
 
 pub fn apply_theme(ctx: &egui::Context, t: Theme) {
@@ -176,6 +186,7 @@ impl AppState {
             p.audio_enabled = self.settings.audio_default;
         }
         self.capture = CaptureState::Idle;
+        self.video_view.reset();
         self.auto_return.cancel();
         self.load_project_for_player();
         self.load_flags();
@@ -213,6 +224,7 @@ pub struct FrameStepApp {
     dock: DockState<Tab>,
     pub st: AppState,
     last_layout_check: f64,
+    fs_applied: bool,
 }
 
 impl FrameStepApp {
@@ -280,6 +292,12 @@ impl FrameStepApp {
             flag_edit_focus: false,
             flags_checked: false,
             capture_drag: None,
+            video_view: Default::default(),
+            shot_view: Default::default(),
+            fs_view: Default::default(),
+            fullscreen: false,
+            fs_last_activity: 0.0,
+            space_pending: None,
         };
         st.sync_editor_from_settings();
         if let Some(v) = video {
@@ -288,7 +306,7 @@ impl FrameStepApp {
                 p.goto_on_open = start_frame;
             }
         }
-        Self { dock, st, last_layout_check: 0.0 }
+        Self { dock, st, last_layout_check: 0.0, fs_applied: false }
     }
 
     /// Dispatch key presses through the rebindable hotkey map.
@@ -296,17 +314,38 @@ impl FrameStepApp {
         if self.st.rebinding.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
-        let presses: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
+        let events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
             i.events
                 .iter()
                 .filter_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    egui::Event::Key { key, pressed, repeat, modifiers, .. } => Some((*key, *pressed, *repeat, *modifiers)),
                     _ => None,
                 })
                 .collect()
         });
-        for (key, m) in presses {
-            self.st.dispatch_key(key, m.command, m.shift, m.alt);
+        for (key, pressed, repeat, m) in events {
+            // Space doubles as the "pan" modifier (Space + drag) when the view is zoomed in: then its
+            // normal action (play/pause) is held back until release and skipped if a pan happened.
+            if key == egui::Key::Space && !m.any() {
+                if pressed && !repeat && self.st.active_view_zoomed() {
+                    self.st.space_pending = Some(false);
+                    continue;
+                }
+                if pressed && repeat && self.st.space_pending.is_some() {
+                    continue;
+                }
+                if !pressed {
+                    if let Some(panned) = self.st.space_pending.take() {
+                        if !panned {
+                            self.st.dispatch_key(key, false, false, false);
+                        }
+                    }
+                    continue;
+                }
+            }
+            if pressed {
+                self.st.dispatch_key(key, m.command, m.shift, m.alt);
+            }
         }
     }
 
@@ -373,6 +412,16 @@ impl eframe::App for FrameStepApp {
         self.hotkeys(&ctx);
         if let Some(p) = self.st.player.as_mut() {
             p.tick();
+        }
+
+        // the OS window follows the full-screen state
+        if self.st.fullscreen != self.fs_applied {
+            self.fs_applied = self.st.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.st.fullscreen));
+        }
+        if self.st.fullscreen {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| crate::ui::fullscreen::show(ui, &mut self.st));
+            return;
         }
 
         egui::Panel::top("menu").show(ui, |ui| {

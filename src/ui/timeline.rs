@@ -21,7 +21,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     flag_editor_window(ui.ctx(), st);
 }
 
-fn scrubber(ui: &mut egui::Ui, st: &mut AppState) {
+pub fn scrubber(ui: &mut egui::Ui, st: &mut AppState) {
     let height = 38.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
     let track = Rect::from_min_max(Pos2::new(rect.left() + 8.0, rect.center().y - 4.0), Pos2::new(rect.right() - 8.0, rect.center().y + 8.0));
@@ -273,7 +273,7 @@ fn readout_row(ui: &mut egui::Ui, st: &AppState) {
     });
 }
 
-fn flag_editor_window(ctx: &egui::Context, st: &mut AppState) {
+pub fn flag_editor_window(ctx: &egui::Context, st: &mut AppState) {
     let Some(id) = st.flag_editing else { return };
     let Some(flag) = st.flags.get(id).cloned() else {
         st.flag_editing = None;

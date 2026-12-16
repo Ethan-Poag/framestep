@@ -66,8 +66,11 @@ impl AppState {
             }
             Action::Capture => self.begin_capture(),
             Action::Cancel => {
+                // Esc: cancel a running capture first, then leave full screen, then close settings, else deselect
                 if self.capture == CaptureState::Armed {
                     self.cancel_capture();
+                } else if self.fullscreen {
+                    self.exit_fullscreen();
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else {
@@ -117,7 +120,12 @@ impl AppState {
                     }
                 }
             }
-            Action::OpenSettings => self.settings_open = !self.settings_open,
+            Action::OpenSettings => {
+                self.exit_fullscreen(); // settings live in the normal window
+                self.settings_open = !self.settings_open;
+            }
+            Action::ToggleFullscreen => self.toggle_fullscreen(),
+            Action::ResetZoom => self.reset_zoom(),
         }
     }
 
