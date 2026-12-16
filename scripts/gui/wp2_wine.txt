@@ -1,0 +1,12 @@
+offset 4 30
+# WP-2 wine smoke test: open the Experimental tab, process the current frame, open the comparison window.
+sleep 14
+focus
+click 1790 37
+sleep 2
+shot $OUT_wp2_wine_tab.png
+click 1638 766
+sleep 15
+click 1650 824
+sleep 3
+shot $OUT_wp2_wine_processed.png

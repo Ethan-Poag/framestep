@@ -48,7 +48,23 @@ Existing files are never overwritten (a `-2`, `-3` ... suffix is used). Every ex
 
 **The source file is only read.** The output path comes from `dewarp::pathguard::reserve_output`, which (a) canonicalises the source and the target folder (relative paths, `..`, symlinks, verbatim `\\?\` prefixes), (b) treats equal canonical paths, case-insensitively equal paths (Windows/macOS file systems) and - on Unix - the same device+inode (hard links) as "the source", (c) refuses to touch anything that already exists (including dangling symlinks) and picks `-2`, `-3`, ... instead, and (d) creates the file with `create_new`, so even a race cannot truncate an existing file. Unit tests cover all of these; integration tests check the source's SHA-256 before and after.
 
+## Measured results (0.1.5-dev.1, defaults, 12-core Linux box)
+
+Synthetic ground truth (640x360 textured scene with an animal-like shape, 4 travelling-wave ripple components, amplitude up to 3 px, independent per frame; mean of 3 target frames, 24 px border excluded):
+
+| | raw rippled frame | corrected (nearest) | corrected (bilinear) |
+|---|---|---|---|
+| PSNR vs ground truth | 21.40 dB | 26.92 dB | 27.73 dB |
+| SSIM | 0.585 | 0.838 | 0.852 |
+| endpoint error of the field vs the true inverse field | 2.22 px (zero field) | 0.97 px | 0.97 px |
+
+No structure added: strong-edge pixels more than 3 px from any ground-truth edge 1.86 % (raw) -> 0.00 % (corrected); a bright object present in one *other* window frame does not appear in the output (0 pixels); with nearest interpolation 0 output pixels have a value that does not occur in the source frame (also with garbage neighbour frames); a static, un-rippled input comes out bit-identical (max |d| 0.004 px); a synthetic object swimming 4 px/frame is displaced 8.07 px without the moving-object protection and 0.00 px with it.
+
+Real footage has no ground truth; `examples/dewarp_eval.rs` reports proxies (consecutive-frame difference, flow magnitude, sharpness of the temporal mean of the corrected vs raw frames). With the defaults the effect on all tested clips is **nil within +-2 %** (the moving-object protection fades the correction where the content moves, and the global shift is not applied); see the release report for the table. Without the protection some clips got visibly worse (a large swimming fish dragged along, sharpness of the mean -24 %), which is why it is on by default. Honest conclusion: the method demonstrably removes simulated ripple, but none of the five test clips contains clean, dominant, time-zero-mean ripple over a quasi-static scene, so no real-footage improvement could be demonstrated.
+
 ## Limitations
+
+* Content that changes abruptly without moving (on-screen counters, flicker, glint) is not geometric motion and can be smeared by the warp.
 
 * It can only correct what the window can show: with a window that is too short, ripple that is correlated over time leaves residual distortion (the reference inherits it); with one that is too long, the animal moves within the window (the protection fades the correction there - which also means *no* correction on a fast-moving animal).
 * Large camera motion/pans, rolling shutter, and strongly textureless water make the flow unreliable; the displacement bound and smoothness keep the result safe, but the benefit is then small or zero. See the real-footage results below.
