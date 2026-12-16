@@ -22,6 +22,8 @@ pub struct Player {
     pub shown: Option<Arc<Frame>>,
     pub texture: Option<egui::TextureHandle>,
     texture_frame: Option<usize>,
+    /// Sampling filter of the video texture (nearest when magnified past 100%).
+    nearest: bool,
     audio: Option<AudioEngine>,
     pub audio_enabled: bool,
     pub audio_status: String,
@@ -58,6 +60,7 @@ impl Player {
             shown: None,
             texture: None,
             texture_frame: None,
+            nearest: false,
             audio,
             audio_enabled: true,
             audio_status,
@@ -238,12 +241,25 @@ impl Player {
             if self.texture_frame != Some(f.index) {
                 let img = egui::ColorImage::from_rgba_unmultiplied([f.width as usize, f.height as usize], &f.rgba);
                 match &mut self.texture {
-                    Some(t) if t.resolution() == [f.width as usize, f.height as usize] => t.set(img, egui::TextureOptions::LINEAR),
-                    _ => self.texture = Some(self.ctx.load_texture("video-frame", img, egui::TextureOptions::LINEAR)),
+                    Some(t) if t.resolution() == [f.width as usize, f.height as usize] => t.set(img, crate::shots::texture_options(self.nearest)),
+                    _ => self.texture = Some(self.ctx.load_texture("video-frame", img, crate::shots::texture_options(self.nearest))),
                 }
                 self.texture_frame = Some(f.index);
             }
         }
+    }
+
+    /// Choose the sampling filter for the video texture. Takes effect by re-uploading the frame
+    /// on the next `tick` (egui textures carry their filter from the upload).
+    pub fn set_nearest(&mut self, nearest: bool) {
+        if self.nearest != nearest {
+            self.nearest = nearest;
+            self.texture_frame = None;
+        }
+    }
+
+    pub fn is_nearest(&self) -> bool {
+        self.nearest
     }
 
     // ---- readouts -------------------------------------------------------------------------

@@ -1,0 +1,11 @@
+# Capture a tiny region and view it magnified far past 100% (nearest-neighbor ON vs OFF is set via the settings file).
+sleep 6
+focus
+click 700 300
+key s
+sleep 1
+drag 360 420 440 480
+sleep 1.5
+click 1100 600
+sleep 1
+shot $OUT.png

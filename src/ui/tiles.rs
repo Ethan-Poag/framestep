@@ -27,7 +27,11 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
                     let img_rect = Rect::from_min_size(r.min, Vec2::new(tile_w, tile_h));
                     let sel = st.selected == Some(i);
                     ui.painter().rect_filled(img_rect, 3.0, Color32::from_gray(28));
-                    if let Some(tex) = st.tile_tex(ui.ctx(), i) {
+                    let (iw, ih) = (st.shots[i].meta.crop.w, st.shots[i].meta.crop.h);
+                    let (tw, th) = crate::shots::tile_dims(iw, ih);
+                    let shown_w = tw as f32 * (tile_w / tw as f32).min(tile_h / th as f32);
+                    let nearest = st.nearest_for(ui.ctx(), shown_w, tw);
+                    if let Some(tex) = st.tile_tex(ui.ctx(), i, nearest) {
                         let ts = tex.resolution_vec2();
                         let s = (tile_w / ts.x).min(tile_h / ts.y);
                         ui.painter().image(tex.id(), Rect::from_center_size(img_rect.center(), ts * s), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);

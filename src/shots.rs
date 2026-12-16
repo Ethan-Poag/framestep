@@ -22,6 +22,29 @@ pub fn fit_rect(avail: egui::Rect, w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_center_size(avail.center(), egui::vec2(w * scale, h * scale))
 }
 
+/// On-screen magnification of an image: physical screen pixels per image pixel.
+/// `width_points` is the displayed width in egui points.
+pub fn display_scale(width_points: f32, pixels_per_point: f32, image_w: u32) -> f32 {
+    width_points * pixels_per_point / image_w.max(1) as f32
+}
+
+/// Whether a texture shown at `scale` should be sampled with nearest-neighbour filtering:
+/// only when magnified past 100% and the setting is on. At or below 100% (shrunk to fit) the
+/// smoother linear filter is used.
+pub fn use_nearest(scale: f32, setting_on: bool) -> bool {
+    setting_on && scale > 1.0 + 1e-4
+}
+
+pub fn texture_options(nearest: bool) -> egui::TextureOptions {
+    if nearest { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR }
+}
+
+/// Size of the (display-only) tile texture for an image: long side limited to 480 px.
+pub fn tile_dims(w: u32, h: u32) -> (u32, u32) {
+    let s = (480.0 / w.max(h) as f32).min(1.0);
+    if s < 1.0 { (((w as f32 * s) as u32).max(1), ((h as f32 * s) as u32).max(1)) } else { (w, h) }
+}
+
 /// Map a selection rectangle in screen coordinates to native frame pixels.
 /// `video_rect` is where the full frame (`frame_w x frame_h`) is drawn on screen. The selection
 /// is clamped to the frame (so dragging into the letterbox bars is fine); the result outwardly
@@ -161,6 +184,26 @@ mod tests {
 
     fn r(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
+    }
+
+    #[test]
+    fn zoom_filter_selection() {
+        // 100x50 image shown 200 px wide at 1 ppp -> 2x magnification
+        assert_eq!(display_scale(200.0, 1.0, 100), 2.0);
+        assert_eq!(display_scale(100.0, 2.0, 100), 2.0, "HiDPI: physical pixels count");
+        assert!(use_nearest(2.0, true), "past 100% with the setting on -> nearest");
+        assert!(!use_nearest(2.0, false), "setting off -> linear");
+        assert!(!use_nearest(1.0, true), "exactly 100% -> linear");
+        assert!(!use_nearest(0.5, true), "shrunk to fit -> linear");
+        assert!(use_nearest(1.01, true));
+        assert_eq!(texture_options(true).magnification, egui::TextureFilter::Nearest);
+        assert_eq!(texture_options(false).magnification, egui::TextureFilter::Linear);
+    }
+
+    #[test]
+    fn tile_dims_only_shrink() {
+        assert_eq!(tile_dims(240, 100), (240, 100));
+        assert_eq!(tile_dims(960, 480), (480, 240));
     }
 
     #[test]

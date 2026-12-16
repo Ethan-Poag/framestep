@@ -212,28 +212,36 @@ pub fn default_stamp(id: u32, text: String, w: u32, h: u32, cfg: &crate::setting
     Annotation::new_stamp(id, text, [x, y], size, cfg.color, if cfg.background { Some(cfg.bg_color) } else { None })
 }
 impl AppState {
-    fn tex_from(ctx: &egui::Context, name: String, img: &RgbaImage) -> egui::TextureHandle {
+    fn tex_from(ctx: &egui::Context, name: String, img: &RgbaImage, nearest: bool) -> egui::TextureHandle {
         let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-        ctx.load_texture(name, ci, egui::TextureOptions::LINEAR)
+        ctx.load_texture(name, ci, crate::shots::texture_options(nearest))
     }
 
-    /// Full-resolution composite (image + annotations + stamp), cached per revision.
-    pub fn composite_tex(&mut self, ctx: &egui::Context, idx: usize) -> Option<egui::TextureHandle> {
-        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev);
+    /// Would a screenshot of `w x h` image pixels, drawn `width_points` wide, be magnified past
+    /// 100% (so it should use nearest-neighbour sampling)?
+    pub fn nearest_for(&self, ctx: &egui::Context, width_points: f32, image_w: u32) -> bool {
+        crate::shots::use_nearest(crate::shots::display_scale(width_points, ctx.pixels_per_point(), image_w), self.settings.nearest_when_zoomed)
+    }
+
+    /// Full-resolution composite (image + annotations + stamp), cached per revision and filter.
+    /// `nearest` selects the sampling filter; the cache is keyed by it so crossing 100% swaps textures.
+    pub fn composite_tex(&mut self, ctx: &egui::Context, idx: usize, nearest: bool) -> Option<egui::TextureHandle> {
+        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev, nearest);
         let pass = ctx.cumulative_pass_nr();
         if let Some((t, used)) = self.tex_cache.get_mut(&key) {
             *used = pass;
             return Some(t.clone());
         }
         let flat = self.flattened(idx)?;
-        let t = Self::tex_from(ctx, format!("shot:{}:{}", key.0, key.1), &flat);
+        let t = Self::tex_from(ctx, format!("shot:{}:{}:{}", key.0, key.1, nearest), &flat, nearest);
         self.tex_cache.insert(key, (t.clone(), pass));
         Some(t)
     }
 
-    /// Small texture for the tile grid (<= 480 px on the long side).
-    pub fn tile_tex(&mut self, ctx: &egui::Context, idx: usize) -> Option<egui::TextureHandle> {
-        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev);
+    /// Small texture for the tile grid (<= 480 px on the long side; display only - the stored
+    /// pixels are never resampled).
+    pub fn tile_tex(&mut self, ctx: &egui::Context, idx: usize, nearest: bool) -> Option<egui::TextureHandle> {
+        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev, nearest);
         let pass = ctx.cumulative_pass_nr();
         if let Some((t, used)) = self.tile_cache.get_mut(&key) {
             *used = pass;
@@ -241,13 +249,9 @@ impl AppState {
         }
         let flat = self.flattened(idx)?;
         let (w, h) = flat.dimensions();
-        let s = (480.0 / w.max(h) as f32).min(1.0);
-        let small = if s < 1.0 {
-            image::imageops::resize(&flat, ((w as f32 * s) as u32).max(1), ((h as f32 * s) as u32).max(1), image::imageops::FilterType::Triangle)
-        } else {
-            flat
-        };
-        let t = Self::tex_from(ctx, format!("tile:{}:{}", key.0, key.1), &small);
+        let (tw, th) = crate::shots::tile_dims(w, h);
+        let small = if (tw, th) != (w, h) { image::imageops::resize(&flat, tw, th, image::imageops::FilterType::Triangle) } else { flat };
+        let t = Self::tex_from(ctx, format!("tile:{}:{}:{}", key.0, key.1, nearest), &small, nearest);
         self.tile_cache.insert(key, (t.clone(), pass));
         Some(t)
     }

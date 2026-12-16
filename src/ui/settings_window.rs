@@ -82,6 +82,9 @@ fn general(ui: &mut egui::Ui, st: &mut AppState) {
         ui.label("Audio when opening a video");
         ui.checkbox(&mut s.audio_default, "On").on_hover_text("Audio can always be toggled with the Audio button during playback");
         ui.end_row();
+        ui.label("Magnified pixels");
+        ui.checkbox(&mut s.nearest_when_zoomed, "Nearest-neighbor when zoomed in past 100%").on_hover_text("Screenshots and video frames that are shown larger than their real size keep sharp, square pixels instead of being smoothed. At or below 100% smooth scaling is used. Never changes the saved pixels.");
+        ui.end_row();
         ui.label("Screenshot view returns to tiles after");
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut s.auto_return_secs).range(0.0..=600.0).speed(0.5).suffix(" s"));
@@ -256,11 +259,11 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
             ui.label("Default format");
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut e.jpeg, false, "PNG (lossless)");
-                ui.selectable_value(&mut e.jpeg, true, "JPG");
+                ui.selectable_value(&mut e.jpeg, true, "JPG (lossy)");
             });
             ui.end_row();
             ui.label("JPG quality");
-            ui.add_enabled(e.jpeg, egui::Slider::new(&mut e.jpeg_quality, 40..=100));
+            ui.add_enabled(e.jpeg, egui::Slider::new(&mut e.jpeg_quality, 40..=100)).on_hover_text("JPG is lossy: pixels change. Use PNG for scientific work.");
             ui.end_row();
             ui.label("Export folder");
             ui.horizontal(|ui| {

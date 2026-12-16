@@ -151,7 +151,7 @@ fn export_section(ui: &mut egui::Ui, st: &mut AppState) {
     ui.weak("Flattens annotations and the stamp onto the native-resolution image.");
     ui.horizontal(|ui| {
         ui.selectable_value(&mut st.settings.export.jpeg, false, "PNG");
-        ui.selectable_value(&mut st.settings.export.jpeg, true, "JPG");
+        ui.selectable_value(&mut st.settings.export.jpeg, true, "JPG (lossy)");
     });
     let enabled = st.project.is_some() && !st.shots.is_empty();
     let Some(dir) = st.export_dir() else {

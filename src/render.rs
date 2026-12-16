@@ -185,6 +185,10 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation) {
 
 /// Flatten all *visible* annotations onto a copy of `base`.
 pub fn render(base: &RgbaImage, anns: &[Annotation]) -> RgbaImage {
+    // Nothing to draw: return the pixels untouched (no colour-space or premultiply round trip).
+    if !anns.iter().any(|a| a.visible) {
+        return base.clone();
+    }
     let (w, h) = base.dimensions();
     let mut pm = Pixmap::new(w, h).expect("pixmap");
     // image straight alpha -> premultiplied (screenshots are opaque, so this is a plain copy)
@@ -232,6 +236,39 @@ mod tests {
         img.get_pixel(x, y).0
     }
     const RED: Rgba = [255, 0, 0, 255];
+
+    /// Deterministic noisy opaque image (every channel value occurs, incl. 0 and 255).
+    fn noise(w: u32, h: u32) -> RgbaImage {
+        let mut x: u32 = 0x1234_5678;
+        RgbaImage::from_fn(w, h, |_, _| {
+            let mut n = || {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x >> 8) as u8
+            };
+            image::Rgba([n(), n(), n(), 255])
+        })
+    }
+
+    #[test]
+    fn pixels_outside_annotations_are_bit_exact_even_for_noise() {
+        let base = noise(97, 61);
+        // no visible annotation: identical
+        let hidden = Annotation { visible: false, ..Annotation::new(1, Kind::Line { from: [0.0, 0.0], to: [50.0, 50.0] }, RED, 5.0) };
+        assert_eq!(render(&base, &[hidden]), base);
+        // a small annotation in one corner: every pixel far from it must equal the input exactly
+        let a = Annotation::new(2, Kind::Rect { a: [2.0, 2.0], b: [20.0, 15.0] }, RED, 3.0);
+        let out = render(&base, &[a]);
+        assert_eq!(out.dimensions(), base.dimensions());
+        for y in 0..61 {
+            for x in 0..97 {
+                if x > 30 || y > 25 {
+                    assert_eq!(out.get_pixel(x, y), base.get_pixel(x, y), "pixel ({x},{y}) changed");
+                }
+            }
+        }
+    }
 
     #[test]
     fn untouched_pixels_stay_identical() {

@@ -74,9 +74,13 @@ fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     };
     let ts = tex.resolution_vec2();
     let r = fit_rect(rect, ts.x, ts.y);
+    let want_nearest = crate::shots::use_nearest(crate::shots::display_scale(r.width(), ui.ctx().pixels_per_point(), ts.x as u32), st.settings.nearest_when_zoomed);
     ui.painter().image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
     let frame_dims = p.shown.as_ref().map(|f| (f.width, f.height));
     st.video_rect = Some(r);
+    if let Some(p) = st.player.as_mut() {
+        p.set_nearest(want_nearest);
+    }
 
     if st.capture != CaptureState::Armed {
         return;

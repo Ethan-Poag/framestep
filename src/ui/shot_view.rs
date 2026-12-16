@@ -13,9 +13,10 @@ pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
         super::focus::centered_text(ui, rect, "No screenshots yet", "Press S and drag a rectangle over the frame");
         return;
     };
-    let Some(tex) = st.composite_tex(ui.ctx(), idx) else { return };
-    let ts = tex.resolution_vec2();
-    let r = fit_rect(rect.shrink(6.0), ts.x, ts.y);
+    let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
+    let r = fit_rect(rect.shrink(6.0), iw as f32, ih as f32);
+    let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
+    let Some(tex) = st.composite_tex(ui.ctx(), idx, nearest) else { return };
     ui.painter().image(tex.id(), r, UV, Color32::WHITE);
     let resp = ui.interact(r, ui.make_persistent_id("last-shot"), Sense::click());
     if resp.on_hover_text("Click to open and edit").clicked() {
@@ -36,9 +37,11 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
 
     header(ui, rect, st, idx);
     let body = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y + 32.0), rect.max);
-    let Some(tex) = st.composite_tex(ui.ctx(), idx) else { return };
+    let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
+    let r = fit_rect(body.shrink(6.0), iw as f32, ih as f32);
+    let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
+    let Some(tex) = st.composite_tex(ui.ctx(), idx, nearest) else { return };
     let ts = tex.resolution_vec2();
-    let r = fit_rect(body.shrink(6.0), ts.x, ts.y);
     ui.painter().image(tex.id(), r, UV, Color32::WHITE);
     let scale = r.width() / ts.x;
     canvas(ui, r, scale, st, idx);
@@ -85,7 +88,7 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
     ui.separator();
     let dir = st.export_dir();
     let export_tip = st.tip("Flatten annotations and stamp onto the image", crate::hotkeys::Action::ExportShot);
-    for (label, jpeg) in [("Export PNG", false), ("Export JPG", true)] {
+    for (label, jpeg) in [("Export PNG", false), ("Export JPG (lossy)", true)] {
         if ui.button(label).on_hover_text(&export_tip).clicked() {
             if let Some(d) = &dir {
                 match st.export_shot(idx, jpeg, d) {

@@ -107,6 +107,9 @@ pub struct Settings {
     pub ui_scale: f32,
     /// Audio on/off when a video is opened.
     pub audio_default: bool,
+    /// Sample screenshots (and the video frame) with nearest-neighbour filtering when they are
+    /// magnified past 100%, so on-screen pixels stay crisp squares instead of being interpolated.
+    pub nearest_when_zoomed: bool,
     /// Seconds before the screenshot view returns to the tile grid after a capture (0 = never).
     pub auto_return_secs: f64,
     pub last_folder: Option<String>,
@@ -125,6 +128,7 @@ impl Default for Settings {
             theme: Theme::Dark,
             ui_scale: 1.0,
             audio_default: true,
+            nearest_when_zoomed: true,
             auto_return_secs: 20.0,
             last_folder: None,
             stamp: StampSettings::default(),

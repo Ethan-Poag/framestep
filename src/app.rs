@@ -84,8 +84,8 @@ pub struct AppState {
     pub toast: Option<(String, f64)>,
     /// Where the video was drawn last frame (screen coordinates) - used by tests/automation.
     pub video_rect: Option<egui::Rect>,
-    pub tex_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
-    pub tile_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
+    pub tex_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
+    pub tile_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
     pub confirm_delete: Option<usize>,
     pub editor: crate::editor::Editor,
     // ---- flags (M4) ----
