@@ -38,3 +38,19 @@ scripts/screenshot_wine.sh  testdata/cfr30_gop12_bframes.mp4 artifacts/screensho
 ```
 
 Linux builds need the ALSA dev package (`libasound2-dev`) for audio output via cpal.
+
+## Command line, icon, desktop file
+
+```
+framestep --help | -h        usage (exit 0)          framestep --version | -V    "framestep 0.1.0"
+framestep [--frame N] [video-or-folder]               unknown -options: error + usage, exit code 2
+```
+On Windows `framestep.exe` is a GUI-subsystem program; `--help`/`--version`/errors attach to the parent console (cmd/PowerShell)
+and write there (nothing is shown when started by double-click, which is fine). The prompt may return before the text is printed.
+
+* Icon sources: `assets/icons/framestep.svg`, `framestep-{48,128,256}.png`, `framestep.ico` - all generated from one shape list by
+  `cargo run --release --example make_icon` (no external tools). The window icon is embedded in the binary (`with_icon`).
+* Windows .exe icon + version info: `build.rs` compiles `assets/windows/framestep.rc` with `embed-resource` **only when the target is Windows**
+  (uses MinGW `x86_64-w64-mingw32-windres`, already part of `framestep-win-build`'s toolchain). **Linux builds need no extra system packages for this.**
+* `assets/framestep.desktop` is a sample launcher: copy to `~/.local/share/applications/`, install the PNGs under
+  `~/.local/share/icons/hicolor/<size>x<size>/apps/framestep.png`, and put `framestep` on PATH.

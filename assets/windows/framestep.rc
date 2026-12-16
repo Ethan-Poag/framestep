@@ -1,0 +1,21 @@
+// Windows resources: application icon (shown in Explorer, taskbar, alt-tab) and version info.
+1 ICON "../icons/framestep.ico"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "FrameStep - frame-accurate video player"
+      VALUE "ProductName", "FrameStep"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "OriginalFilename", "framestep.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

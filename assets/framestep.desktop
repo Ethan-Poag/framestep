@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FrameStep
+GenericName=Video player
+Comment=Frame-accurate video player with screenshots, annotations and flags
+Exec=framestep %f
+Icon=framestep
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/quicktime;video/x-msvideo;video/webm;video/mpeg;video/x-ms-wmv;video/mp2t;
+StartupWMClass=FrameStep

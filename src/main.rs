@@ -4,23 +4,29 @@
 use framestep::app::FrameStepApp;
 
 fn main() -> eframe::Result {
-    // Usage: framestep [--frame N] [video-file | folder]
-    let mut arg = None;
-    let mut start_frame = None;
-    let mut args = std::env::args_os().skip(1);
-    while let Some(a) = args.next() {
-        if a == "--frame" {
-            start_frame = args.next().and_then(|v| v.to_string_lossy().parse().ok());
-        } else {
-            arg = Some(std::path::PathBuf::from(a));
+    use framestep::cli::{self, Cli};
+    let (arg, start_frame) = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(Cli::Run { path, frame }) => (path, frame),
+        Ok(Cli::Help) => {
+            cli::print(cli::USAGE, false);
+            std::process::exit(0);
         }
-    }
+        Ok(Cli::Version) => {
+            cli::print(&format!("{}\n", cli::version_line()), false);
+            std::process::exit(0);
+        }
+        Err(e) => {
+            cli::print(&format!("framestep: {e}\n\n{}", cli::USAGE), true);
+            std::process::exit(2);
+        }
+    };
     framestep::media::init();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1360.0, 820.0])
             .with_min_inner_size([760.0, 480.0])
-            .with_title("FrameStep"),
+            .with_title("FrameStep")
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -31,4 +37,10 @@ fn main() -> eframe::Result {
             Ok(Box::new(FrameStepApp::new(&cc.egui_ctx, arg, start_frame)))
         }),
     )
+}
+
+/// Window / taskbar icon (the 256 px PNG is embedded in the binary).
+fn window_icon() -> egui::IconData {
+    let img = image::load_from_memory(include_bytes!("../assets/icons/framestep-256.png")).expect("embedded icon").to_rgba8();
+    egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
 }
