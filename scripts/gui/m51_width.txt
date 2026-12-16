@@ -1,0 +1,13 @@
+# Folder-browser tile layout at several left-panel widths (divider starts at x~300).
+sleep 7
+focus
+shot $OUT_default.png
+drag 300 300 520 300
+sleep 1
+shot $OUT_wide.png
+drag 520 300 215 300
+sleep 1
+shot $OUT_narrow.png
+drag 215 300 20 300
+sleep 1
+shot $OUT_minimum.png

@@ -52,3 +52,11 @@ binding and template on both platforms.
 * Hotkeys are global to the window: e.g. `Space` also works while the settings window is open (typing in a text field is protected).
 * Not verified: behaviour with other keyboard layouts (egui reports logical keys; `[`/`]`/`,`/`.` may need rebinding on layouts where they need AltGr), real Windows, high-DPI scaling beyond the UI-scale slider.
 * Key repeat on held arrow keys relies on OS auto-repeat; not measured on real hardware.
+
+## M5.1 - folder browser tile layout fix
+Long names used to wrap and overlap the metadata. Tile geometry is now a pure function (`ui/tile_layout.rs`): thumbnail 16:9 with a minimum
+width, every text row exactly one line high and elided with "…" (name, info, size/error; full name + path in the tooltip), text beside the thumbnail
+only when it has >= 96 px, otherwise stacked under it. Folder rows are elided too. Panels can't be dragged narrower than 190 px
+(`egui_dock` separator `extra`), where the stacked layout is used. Tests: no row/thumbnail overlap, one-line rows, 16:9 + minimum thumbnail and
+stacking threshold for widths 40-900 px. Real GUI at default/wide/narrow/minimum panel widths on Linux and wine with long file names, hyphen/underscore/space names and a long folder name:
+`artifacts/screenshots/m51_*.png` (`scripts/gui/m51_width.txt`).

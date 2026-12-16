@@ -421,7 +421,9 @@ impl eframe::App for FrameStepApp {
         });
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let style = egui_dock::Style::from_egui(ui.style().as_ref());
+            let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
+            // a panel can't be dragged narrower than this (px); the browser tiles stack below ~230 px
+            style.separator.extra = 190.0;
             DockArea::new(&mut self.dock).style(style).show_inside(ui, &mut Viewer { st: &mut self.st });
         });
         crate::ui::settings_window::show(&ctx, &mut self.st);
