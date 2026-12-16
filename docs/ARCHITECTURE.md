@@ -1,6 +1,7 @@
 # FrameStep architecture
 
-FrameStep is a desktop video player for whale-behavior research. The hard requirements that
+FrameStep is a free, open-source, cross-platform desktop video player for research and analysis
+(wildlife and animal behavior, sports and motion study, lab experiments, video QA and review). The hard requirements that
 shape the design:
 
 * **Frame accuracy.** Stepping one frame forward *or backward* must show exactly the adjacent

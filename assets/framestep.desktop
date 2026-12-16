@@ -2,7 +2,7 @@
 Type=Application
 Name=FrameStep
 GenericName=Video player
-Comment=Frame-accurate video player with screenshots, annotations and flags
+Comment=Frame-accurate video player for research: step frame by frame, flag moments, annotated native-pixel screenshots
 Exec=framestep %f
 Icon=framestep
 Terminal=false

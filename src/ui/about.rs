@@ -45,7 +45,7 @@ pub fn show(ctx: &egui::Context, st: &mut AppState) {
         egui::ScrollArea::vertical().id_salt(("about-scroll", st.about_tab as u8)).auto_shrink([false, false]).max_height(ui.available_height() - 4.0).show(ui, |ui| match st.about_tab {
             AboutTab::About => {
                 ui.label(RichText::new(format!("FrameStep {}", env!("CARGO_PKG_VERSION"))).heading());
-                ui.label("Frame-accurate video player with screenshots, annotations and flags, for whale behaviour research.");
+                ui.label("Free, open-source (MIT), cross-platform, frame-accurate video player for research and analysis: step frame by frame, flag moments, and capture native-pixel screenshots with annotations and a time/frame stamp. Used for wildlife and animal behaviour research (whales included), sports and motion study, lab experiments, and video QA and review.");
                 ui.add_space(8.0);
                 ui.label(RichText::new("License").strong());
                 ui.label("FrameStep is free software under the MIT License.");

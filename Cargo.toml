@@ -1,8 +1,8 @@
 [package]
 name = "framestep"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
-description = "Frame-accurate video player for whale behavior research"
+description = "Free, open-source, cross-platform frame-accurate video player for research and analysis: step frame by frame, flag moments, capture annotated native-pixel screenshots"
 license = "MIT"
 default-run = "framestep"
 

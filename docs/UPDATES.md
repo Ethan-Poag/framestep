@@ -9,7 +9,7 @@
 * *Skip this version* hides the automatic prompt for that version only; a newer one prompts again.
 
 ## Installer (Windows)
-* `FrameStep-Setup-vX.exe` is an NSIS installer (`installer/framestep.nsi`): per-user (`RequestExecutionLevel user`, no admin/UAC) into `%LOCALAPPDATA%\Programs\FrameStep`, framestep.exe + all FFmpeg DLLs, Start Menu and desktop shortcuts with the whale icon, an Add/Remove Programs entry (HKCU) with an uninstaller, branded welcome page, **"Launch FrameStep"** on the finish page. Two clicks: Install, Finish.
+* `FrameStep-Setup-vX.exe` is an NSIS installer (`installer/framestep.nsi`): per-user (`RequestExecutionLevel user`, no admin/UAC) into `%LOCALAPPDATA%\Programs\FrameStep`, framestep.exe + all FFmpeg DLLs, Start Menu and desktop shortcuts with the whale-tail icon, an Add/Remove Programs entry (HKCU) with an uninstaller, branded welcome page, **"Launch FrameStep"** on the finish page. Two clicks: Install, Finish.
 * **Uninstall** removes only the program files, shortcuts and registry entries. **It never deletes** `.framestep` project folders, exports, videos, or the settings in `%APPDATA%\FrameStep` (the uninstall page says so).
 * Silent options: `/S` (silent), `/UPDATE=<pid>` (wait for that process to exit first), `/RELAUNCH=1` (start FrameStep when done).
 

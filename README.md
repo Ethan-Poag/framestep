@@ -1,7 +1,19 @@
 # FrameStep
 
-Frame-by-frame video player with region screenshots, annotations and flags, for whale behavior research.
+A free, open-source (MIT), cross-platform, frame-accurate video player for research and analysis: step through a video frame by frame, flag the moments that matter, and capture native-pixel screenshots with annotations and a time/frame stamp.
 Built in Rust (egui/eframe, egui_dock, FFmpeg). Runs on Windows (the target platform) and Linux.
+
+## Features
+* Exact frame stepping, forwards and backwards, with the frame number, time and frame-within-the-second always shown.
+* Flags for moments of interest, with a timeline and jump-to-next/previous.
+* Region screenshots cropped from the decoded frame at native resolution (no resampling), with a time/frame stamp.
+* Editable annotations (shapes, arrows, freehand, text) and PNG/JPG export with crisp, pixel-exact scaling.
+
+## Use cases
+Wildlife and animal behavior research (whales included), sports and motion study, lab experiments, and video QA and review.
+
+## What's new in 0.1.4
+FrameStep is now presented as a general-purpose tool: reworded README, welcome guide, About dialog, installer and help text. The name and the whale-tail icon are unchanged; no functional changes.
 
 ## Using it
 

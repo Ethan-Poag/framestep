@@ -99,7 +99,7 @@ pub fn show(ctx: &egui::Context, st: &mut AppState) {
             let height = (ui.available_height() - 44.0).max(120.0);
             egui::ScrollArea::vertical().id_salt(("welcome-scroll", st.welcome_tab as u8)).max_height(height).auto_shrink([false, false]).show(ui, |ui| match st.welcome_tab {
                 WelcomeTab::Guide => {
-                    ui.label("FrameStep helps you look through whale videos frame by frame, save the exact moments you need, mark them up, and export clean pictures.");
+                    ui.label("FrameStep is a free, open-source video player for research and analysis. Step through a video frame by frame, flag the moments that matter, and save native-pixel screenshots that you can annotate and export with a time and frame stamp.");
                     for (title, paras) in guide(st) {
                         ui.add_space(8.0);
                         ui.label(RichText::new(title).strong().size(16.0));

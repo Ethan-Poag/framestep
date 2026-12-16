@@ -4,7 +4,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-FrameStep - frame-accurate video player with screenshots, annotations and flags
+FrameStep - free, open-source, frame-accurate video player for research and analysis.
+Step frame by frame, flag moments, and capture native-pixel screenshots with annotations
+and a time/frame stamp.
 
 USAGE:
     framestep [OPTIONS] [VIDEO_OR_FOLDER]

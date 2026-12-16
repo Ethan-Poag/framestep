@@ -46,7 +46,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to FrameStep"
-!define MUI_WELCOMEPAGE_TEXT "FrameStep helps you step through whale videos frame by frame, save screenshots, draw on them and export pictures.$\r$\n$\r$\nThis installs FrameStep for you only. You do not need administrator rights, and it only takes a moment.$\r$\n$\r$\nClick Install to continue."
+!define MUI_WELCOMEPAGE_TEXT "FrameStep is a free, open-source video player for research and analysis. Step through videos frame by frame, flag moments, and save native-pixel screenshots with annotations and a time/frame stamp.$\r$\n$\r$\nThis installs FrameStep for you only. You do not need administrator rights, and it only takes a moment.$\r$\n$\r$\nClick Install to continue."
 !define MUI_FINISHPAGE_TITLE "FrameStep is installed"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\framestep.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch FrameStep"
@@ -101,7 +101,7 @@ Section "FrameStep" SecMain
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; shortcuts (Start Menu + desktop) with the whale icon (embedded in framestep.exe)
+  ; shortcuts (Start Menu + desktop) with the whale-tail icon (embedded in framestep.exe)
   CreateShortcut "$SMPROGRAMS\FrameStep.lnk" "$INSTDIR\framestep.exe" "" "$INSTDIR\framestep.exe" 0
   CreateShortcut "$DESKTOP\FrameStep.lnk" "$INSTDIR\framestep.exe" "" "$INSTDIR\framestep.exe" 0
 
