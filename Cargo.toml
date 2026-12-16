@@ -14,6 +14,7 @@ name = "framestep"
 path = "src/main.rs"
 
 [dependencies]
+egui = "0.38"
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 egui_dock = "0.23"
 ffmpeg-next = "9.1"

@@ -124,6 +124,13 @@ pub fn format_stamp_time(whole_secs: i64) -> String {
     }
 }
 
+/// "m:ss" / "h:mm:ss" (rounded to whole seconds) for lists.
+pub fn format_duration_short(secs: f64) -> String {
+    let s = secs.max(0.0).round() as i64;
+    let (h, m, sec) = (s / 3600, (s / 60) % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") }
+}
+
 /// "m:ss.mmm" / "h:mm:ss.mmm" for the transport readout.
 pub fn format_clock(secs: f64) -> String {
     let secs = secs.max(0.0);
@@ -259,6 +266,8 @@ mod tests {
         assert_eq!(format_stamp_time(5), "5s");
         assert_eq!(format_stamp_time(65), "1m05s");
         assert_eq!(format_stamp_time(3723), "1h02m03s");
+        assert_eq!(format_duration_short(332.4), "5:32");
+        assert_eq!(format_duration_short(3723.0), "1:02:03");
         assert_eq!(format_clock(332.5), "5:32.500");
         assert_eq!(format_clock(3723.004), "1:02:03.004");
     }
