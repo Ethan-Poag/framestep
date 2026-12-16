@@ -17,7 +17,7 @@ Acceptance criteria
 * Scrubbing by dragging the playhead; frame / time / frame-within-second readout.
 * Builds: Linux `cargo build --release`; Windows via `framestep-win-build` + `framestep-win-bundle`.
 
-## M2 - Region screenshots + stamp (next)
+## M2 - Region screenshots + stamp (done)
 
 * Screenshot hotkey pauses; user drags a rectangle over the frame.
 * Crop comes from the decoded frame at native resolution (verified: output pixel size == selected
@@ -28,21 +28,21 @@ Acceptance criteria
   grid unless the user clicked/edited it.
 * Focus modes 2-4 show real content (last screenshot, single screenshot, tile grid).
 
-## M3 - Annotations
+## M3 - Annotations (done)
 
 * Tools: rectangle, ellipse, arrow, line, freehand, text; select/move/resize/delete; colour & width.
 * Saved as editable vectors (stamp is an editable text object).
 * Export flattens to PNG/JPG at native resolution, single or batch (all screenshots of a video/folder).
 * Undo/redo.
 
-## M4 - Flags + project persistence
+## M4 - Flags + project persistence (done)
 
 * Labeled flags on the timeline (add at current frame, rename, recolour, delete, jump to).
 * `.framestep/` hidden folder in each video folder holds flags, screenshots and annotations
   (format in ARCHITECTURE.md); reopening a folder restores everything. Atomic writes; tolerant of
   moved/renamed folders (relative paths).
 
-## M5 - Settings + polish
+## M5 - Settings + polish (done)
 
 * Settings dialog; all hotkeys rebindable (with conflict detection); audio default; cache size;
   screenshot format; theme/UI scale; panel layout persisted.
@@ -50,3 +50,5 @@ Acceptance criteria
 * Performance pass for 4K / long files (async indexing with progress, hardware decode optional,
   rotation metadata, pixel aspect ratio).
 * Windows installer/zip packaging.
+
+See docs/M1..M5_VERIFICATION.md for how each milestone's criteria were verified and docs/FINAL_SUMMARY.md for the overall status and known gaps.

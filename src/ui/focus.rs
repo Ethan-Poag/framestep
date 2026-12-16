@@ -6,15 +6,15 @@ use egui::{Color32, Rect, Vec2};
 pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     ui.horizontal(|ui| {
         for m in FocusMode::ALL {
-            if ui.selectable_value(&mut st.focus_mode, m, m.label()).clicked() {
-                st.auto_return.cancel();
-                st.cancel_capture();
+            let tip = st.tip(m.label(), m.action());
+            if ui.selectable_label(st.focus_mode == m, m.label()).on_hover_text(tip).clicked() {
+                st.set_focus_mode(m);
             }
         }
         ui.separator();
         let armed = st.capture == CaptureState::Armed;
         let btn = egui::Button::new(if armed { "Drag a rectangle…" } else { "Capture" }).selected(armed);
-        if ui.add_enabled(st.player.as_ref().map(|p| p.ready()).unwrap_or(false), btn).on_hover_text("Pause and drag a rectangle over the frame (S). Esc cancels.").clicked() {
+        if ui.add_enabled(st.player.as_ref().map(|p| p.ready()).unwrap_or(false), btn).on_hover_text(st.tip("Pause and drag a rectangle over the frame", crate::hotkeys::Action::Capture)).clicked() {
             if armed { st.cancel_capture() } else { st.begin_capture() }
         }
         if let Some(p) = &st.player {

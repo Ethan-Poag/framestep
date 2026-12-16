@@ -4,7 +4,7 @@ use crate::annotations::{next_id, Annotation};
 use crate::app::{AppState, FocusMode};
 use crate::project::{unix_now, Project};
 use crate::render;
-use crate::shots::{crop_frame, shot_base_name, stamp_for_frame, CropRect, Shot, DEFAULT_STAMP_TEMPLATE};
+use crate::shots::{crop_frame, shot_base_name, stamp_for_frame, CropRect, Shot};
 use image::RgbaImage;
 use std::sync::Arc;
 
@@ -24,7 +24,6 @@ pub enum CaptureState {
     Armed,
 }
 
-pub const AUTO_RETURN_SECS: f64 = 20.0;
 
 impl AppState {
     pub fn project_for(path: &std::path::Path) -> Project {
@@ -76,9 +75,9 @@ impl AppState {
         let (sec, fis) = (ix.table.second_of(n), ix.table.frame_in_second(n));
         let pristine = crop_frame(&frame, crop);
         let id = project.unique_id(&shot_base_name(&file_name, sec, fis));
-        let stamp = stamp_for_frame(DEFAULT_STAMP_TEMPLATE, &file_name, &ix.table, n);
+        let stamp = stamp_for_frame(&self.settings.stamp.template, &file_name, &ix.table, n);
         let mut anns: Vec<Annotation> = vec![];
-        anns.push(default_stamp(next_id(&anns), stamp, pristine.width(), pristine.height()));
+        anns.push(default_stamp(next_id(&anns), stamp, pristine.width(), pristine.height(), &self.settings.stamp));
         let shot = Shot {
             version: 1,
             id,
@@ -98,7 +97,12 @@ impl AppState {
         self.select_shot(idx);
         self.focus_mode = FocusMode::ScreenshotOnly;
         self.capture = CaptureState::Idle;
-        self.auto_return.start(now, AUTO_RETURN_SECS);
+        let secs = self.settings.auto_return_secs;
+        if secs > 0.0 {
+            self.auto_return.start(now, secs);
+        } else {
+            self.auto_return.cancel();
+        }
         Ok(idx)
     }
 
@@ -118,7 +122,8 @@ impl AppState {
         let project = self.project.clone().ok_or("no project")?;
         let video = self.player.as_ref().map(|p| p.file_name.clone());
         let shots = project.load_shots(if whole_folder { None } else { video.as_deref() });
-        let (done, errors) = crate::project::export_batch(&project, &shots, jpeg, 92, dir);
+        let q = self.settings.export.jpeg_quality;
+        let (done, errors) = crate::project::export_batch(&project, &shots, jpeg, q, dir);
         if errors.is_empty() { Ok(done.len()) } else { Err(format!("{} exported, {} failed: {}", done.len(), errors.len(), errors[0])) }
     }
 
@@ -169,7 +174,7 @@ impl AppState {
     pub fn export_shot(&mut self, idx: usize, jpeg: bool, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
         self.flush_dirty();
         let img = self.flattened(idx).ok_or("cannot load image")?;
-        let bytes = render::encode(&img, jpeg, 92)?;
+        let bytes = render::encode(&img, jpeg, self.settings.export.jpeg_quality)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let path = dir.join(format!("{}.{}", self.shots[idx].meta.id, if jpeg { "jpg" } else { "png" }));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -181,16 +186,31 @@ impl AppState {
     }
 }
 
-/// Default stamp: top-left, white on translucent black, size scaled to the crop but never wider
-/// than the image.
-pub fn default_stamp(id: u32, text: String, w: u32, h: u32) -> Annotation {
-    let auto = (h.min(w) as f32 / 14.0).clamp(12.0, 40.0);
+/// Default stamp object for a new screenshot of `w x h`, placed/sized per the stamp settings
+/// (automatic size is scaled to the crop but never wider than the image).
+pub fn default_stamp(id: u32, text: String, w: u32, h: u32, cfg: &crate::settings::StampSettings) -> Annotation {
     let (tw, _) = render::text_size(&text, 1.0);
-    let fit = (w as f32 * 0.92) / (tw + 2.0 * render::TEXT_PAD);
-    let size = auto.min(fit).max(7.0);
-    Annotation::new_stamp(id, text, [6.0, 6.0], size, [255, 255, 255, 255], Some([0, 0, 0, 170]))
+    let pad = if cfg.background { render::TEXT_PAD } else { 0.0 };
+    let size = if cfg.font_size > 0.0 {
+        cfg.font_size
+    } else {
+        let auto = (h.min(w) as f32 / 14.0).clamp(12.0, 40.0);
+        let fit = (w as f32 * 0.92) / (tw + 2.0 * pad);
+        auto.min(fit).max(7.0)
+    };
+    let [_, _, bw, bh] = render::text_bounds([0.0, 0.0], &text, size, cfg.background);
+    use crate::settings::Corner::*;
+    let m = cfg.margin;
+    let x = match cfg.corner {
+        TopLeft | BottomLeft => m,
+        TopRight | BottomRight => (w as f32 - bw - m).max(0.0),
+    };
+    let y = match cfg.corner {
+        TopLeft | TopRight => m,
+        BottomLeft | BottomRight => (h as f32 - bh - m).max(0.0),
+    };
+    Annotation::new_stamp(id, text, [x, y], size, cfg.color, if cfg.background { Some(cfg.bg_color) } else { None })
 }
-
 impl AppState {
     fn tex_from(ctx: &egui::Context, name: String, img: &RgbaImage) -> egui::TextureHandle {
         let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
@@ -239,3 +259,4 @@ impl AppState {
         self.tile_cache.retain(|_, (_, used)| pass.saturating_sub(*used) < 600);
     }
 }
+

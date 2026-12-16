@@ -48,13 +48,14 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
         ui.add(egui::Slider::new(&mut st.editor.width, 1.0..=40.0).text("Stroke"));
         ui.add(egui::Slider::new(&mut st.editor.text_size, 8.0..=160.0).text("Text size"));
     });
+    st.sync_settings_from_editor();
     let Some(idx) = idx else { return };
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).clicked() {
+        if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
             st.undo(idx);
         }
-        if ui.add_enabled(st.can_redo(idx), egui::Button::new("Redo")).clicked() {
+        if ui.add_enabled(st.can_redo(idx), egui::Button::new("Redo")).on_hover_text(st.tip("Redo", crate::hotkeys::Action::Redo)).clicked() {
             st.redo(idx);
         }
     });
@@ -140,7 +141,7 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
             });
         }
     }
-    if ui.button(if a.role == Role::Stamp { "Hide stamp" } else { "Delete object" }).on_hover_text("Delete (Del)").clicked() {
+    if ui.button(if a.role == Role::Stamp { "Hide stamp" } else { "Delete object" }).on_hover_text(st.tip("Delete", crate::hotkeys::Action::DeleteSelected)).clicked() {
         st.delete_selected(idx);
     }
 }
@@ -149,18 +150,18 @@ fn export_section(ui: &mut egui::Ui, st: &mut AppState) {
     ui.label(egui::RichText::new("Export").strong());
     ui.weak("Flattens annotations and the stamp onto the native-resolution image.");
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut st.export_jpeg, false, "PNG");
-        ui.selectable_value(&mut st.export_jpeg, true, "JPG");
+        ui.selectable_value(&mut st.settings.export.jpeg, false, "PNG");
+        ui.selectable_value(&mut st.settings.export.jpeg, true, "JPG");
     });
     let enabled = st.project.is_some() && !st.shots.is_empty();
-    let Some(dir) = st.project.as_ref().map(|p| p.exports_dir()) else {
+    let Some(dir) = st.export_dir() else {
         ui.weak("Open a video to export.");
         return;
     };
     ui.add_enabled_ui(enabled, |ui| {
         if let Some(idx) = st.selected.filter(|&i| i < st.shots.len()) {
             if ui.button("Export this screenshot").clicked() {
-                let jpeg = st.export_jpeg;
+                let jpeg = st.settings.export.jpeg;
                 match st.export_shot(idx, jpeg, &dir) {
                     Ok(p) => st.toast(format!("Exported {}", p.display())),
                     Err(e) => st.toast(format!("Export failed: {e}")),
@@ -168,14 +169,14 @@ fn export_section(ui: &mut egui::Ui, st: &mut AppState) {
             }
         }
         if ui.button("Export all (this video)").clicked() {
-            let jpeg = st.export_jpeg;
+            let jpeg = st.settings.export.jpeg;
             match st.export_all(false, jpeg, &dir) {
                 Ok(n) => st.toast(format!("Exported {n} screenshots to {}", dir.display())),
                 Err(e) => st.toast(e),
             }
         }
         if ui.button("Export all (whole folder)").on_hover_text("Every screenshot of every video in this folder").clicked() {
-            let jpeg = st.export_jpeg;
+            let jpeg = st.settings.export.jpeg;
             match st.export_all(true, jpeg, &dir) {
                 Ok(n) => st.toast(format!("Exported {n} screenshots to {}", dir.display())),
                 Err(e) => st.toast(e),

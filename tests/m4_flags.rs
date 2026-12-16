@@ -39,7 +39,7 @@ fn wait_frame(app: &mut FrameStepApp, frame: usize) {
 
 fn open_app(video: &Path, frame: usize) -> FrameStepApp {
     let ctx = egui::Context::default();
-    let mut app = FrameStepApp::new(&ctx, Some(video.to_path_buf()), Some(frame));
+    let mut app = FrameStepApp::new_for_test(&ctx, Some(video.to_path_buf()), Some(frame));
     wait_frame(&mut app, frame);
     app
 }

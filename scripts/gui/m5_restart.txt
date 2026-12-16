@@ -1,0 +1,13 @@
+# Second start with the same config dir: rebound key + remembered folder + stamp setting are back.
+sleep 6
+focus
+click 700 300
+key c
+sleep 0.5
+shot $OUT_restart_c_arms_capture.png
+key Escape
+key comma ctrl
+sleep 0.5
+click 487 121
+sleep 0.5
+shot $OUT_restart_hotkeys.png

@@ -8,7 +8,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     let ready = st.player.as_ref().map(|p| p.ready()).unwrap_or(false);
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ready, |ui| {
-            if ui.button("+ Add at current frame").on_hover_text("F").clicked() {
+            if ui.button("+ Add at current frame").on_hover_text(st.tip("Add a flag at the current frame", crate::hotkeys::Action::AddFlag)).clicked() {
                 if let Some(id) = st.add_flag_here("") {
                     st.flag_editing = Some(id);
                     st.flag_edit_focus = true;
@@ -18,10 +18,10 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     });
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ready && !st.flags.items.is_empty(), |ui| {
-            if ui.button("|< Previous").on_hover_text("Previous flag (,)").clicked() {
+            if ui.button("|< Previous").on_hover_text(st.tip("Previous flag", crate::hotkeys::Action::PrevFlag)).clicked() {
                 st.prev_flag();
             }
-            if ui.button("Next >|").on_hover_text("Next flag (.)").clicked() {
+            if ui.button("Next >|").on_hover_text(st.tip("Next flag", crate::hotkeys::Action::NextFlag)).clicked() {
                 st.next_flag();
             }
         });

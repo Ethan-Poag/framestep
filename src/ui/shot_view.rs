@@ -76,16 +76,17 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
     }
     ui.label(egui::RichText::new(&st.shots[idx].meta.id).strong());
     ui.separator();
-    if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text("Undo (Ctrl+Z)").clicked() {
+    if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
         st.undo(idx);
     }
-    if ui.add_enabled(st.can_redo(idx), egui::Button::new("Redo")).on_hover_text("Redo (Ctrl+Y)").clicked() {
+    if ui.add_enabled(st.can_redo(idx), egui::Button::new("Redo")).on_hover_text(st.tip("Redo", crate::hotkeys::Action::Redo)).clicked() {
         st.redo(idx);
     }
     ui.separator();
-    let dir = st.project.as_ref().map(|p| p.exports_dir());
+    let dir = st.export_dir();
+    let export_tip = st.tip("Flatten annotations and stamp onto the image", crate::hotkeys::Action::ExportShot);
     for (label, jpeg) in [("Export PNG", false), ("Export JPG", true)] {
-        if ui.button(label).on_hover_text("Flatten annotations and stamp onto the image").clicked() {
+        if ui.button(label).on_hover_text(&export_tip).clicked() {
             if let Some(d) = &dir {
                 match st.export_shot(idx, jpeg, d) {
                     Ok(p) => st.toast(format!("Exported {}", p.display())),

@@ -3,6 +3,7 @@
 pub mod browser_panel;
 pub mod flags_panel;
 pub mod focus;
+pub mod settings_window;
 pub mod shot_view;
 pub mod tiles;
 pub mod timeline;
@@ -11,7 +12,7 @@ pub mod tools;
 use crate::app::AppState;
 use egui_dock::{DockState, NodeIndex, TabViewer};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Browser,
     Focus,
@@ -40,6 +41,37 @@ pub fn default_layout() -> DockState<Tab> {
     let [centre, _browser] = surface.split_left(centre, 0.22, vec![Tab::Browser]);
     let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools, Tab::Flags]);
     dock
+}
+
+/// Serialise a dock layout to JSON. Panels that were never laid out have NaN rectangles, which
+/// serde_json writes as `null` and cannot read back, so those are replaced by 0.
+pub fn layout_to_json(d: &DockState<Tab>) -> Option<serde_json::Value> {
+    fn fix(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if m.contains_key("x") && m.contains_key("y") {
+                    for k in ["x", "y"] {
+                        if m[k].is_null() {
+                            m.insert(k.into(), serde_json::json!(0.0));
+                        }
+                    }
+                }
+                m.values_mut().for_each(fix);
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(fix),
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(d).ok()?;
+    fix(&mut v);
+    Some(v)
+}
+
+/// A saved layout is only usable if it contains each panel exactly once.
+pub fn layout_is_valid(d: &DockState<Tab>) -> bool {
+    let mut tabs: Vec<Tab> = d.iter_all_tabs().map(|(_, t)| *t).collect();
+    tabs.sort_by_key(|t| *t as u8);
+    tabs == vec![Tab::Browser, Tab::Focus, Tab::Tools, Tab::Flags, Tab::Timeline]
 }
 
 pub struct Viewer<'a> {

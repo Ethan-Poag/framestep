@@ -32,6 +32,8 @@ target/release/framestep [--frame N] [video-file | folder]
 scripts/make_testdata.sh                  # generate test videos into testdata/ (git-ignored)
 cargo test --release                      # unit + headless frame-accuracy tests (see docs/M1_VERIFICATION.md)
 scripts/screenshot_linux.sh testdata/cfr30_gop12_bframes.mp4 artifacts/screenshots/x.png 6 50
+# real-GUI scenarios (XTest input injection under Xvfb; works for the Windows exe under wine too):
+scripts/gui_run.sh linux scripts/gui/m2_capture.txt --frame 100 /tmp/some/video.mp4
 scripts/screenshot_wine.sh  testdata/cfr30_gop12_bframes.mp4 artifacts/screenshots/y.png 15 50
 ```
 

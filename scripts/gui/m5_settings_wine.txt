@@ -1,0 +1,32 @@
+offset 4 30
+# Milestone 5 GUI scenario (needs a pinned FRAMESTEP_CONFIG_DIR so the 2nd run can check persistence).
+sleep 14
+focus
+click 700 300
+key comma ctrl            # open settings with the (rebindable) hotkey
+sleep 2
+shot $OUT_general.png
+click 487 121             # Hotkeys tab
+sleep 1
+click 691 500             # "Take screenshot" binding button
+sleep 1
+key c                     # new key
+sleep 1
+shot $OUT_hotkeys_rebound.png
+click 553 121             # Stamp tab
+sleep 1
+click 640 143             # (template field)
+key a ctrl
+type {file} at {time} f{frame}
+sleep 1
+shot $OUT_stamp_tab.png
+key Escape               # close the settings window
+sleep 1
+key s                     # old key must no longer start a capture
+sleep 1
+shot $OUT_old_key_inactive.png
+key c                     # new key arms capture
+sleep 1
+drag 500 200 900 450
+sleep 1.5
+shot $OUT_capture_with_custom_stamp.png

@@ -172,25 +172,36 @@ fn scrubber(ui: &mut egui::Ui, st: &mut AppState) {
 }
 
 fn transport_row(ui: &mut egui::Ui, st: &mut AppState) {
+    use crate::hotkeys::Action as A;
+    let tip_first = st.tip("First frame", A::FirstFrame);
+    let tip_prev = st.tip("Previous frame", A::StepBack);
+    let tip_play = st.tip("Play / pause", A::PlayPause);
+    let tip_next = st.tip("Next frame", A::StepForward);
+    let tip_last = st.tip("Last frame", A::LastFrame);
+    let tip_audio = st.tip("Toggle audio", A::ToggleAudio);
+    let tip_fprev = st.tip("Previous flag", A::PrevFlag);
+    let tip_fadd = st.tip("Add a flag at this frame", A::AddFlag);
+    let tip_fnext = st.tip("Next flag", A::NextFlag);
+    let tip_speed = format!("Playback speed ({} / {})", st.settings.hotkeys.binding(A::SpeedDown).map(|b| b.pretty()).unwrap_or_default(), st.settings.hotkeys.binding(A::SpeedUp).map(|b| b.pretty()).unwrap_or_default());
     let ready = st.player.as_ref().map(|p| p.ready()).unwrap_or(false);
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ready, |ui| {
             let p = st.player.as_mut().unwrap();
-            if ui.button("|<").on_hover_text("First frame (Home)").clicked() {
+            if ui.button("|<").on_hover_text(&tip_first).clicked() {
                 p.pause();
                 p.goto_frame(0);
             }
-            if ui.button("< Frame").on_hover_text("Previous frame (Left)").clicked() {
+            if ui.button("< Frame").on_hover_text(&tip_prev).clicked() {
                 p.step(-1);
             }
             let label = if p.is_playing() { "Pause" } else { "Play" };
-            if ui.add_sized([84.0, 24.0], egui::Button::new(label)).on_hover_text("Play / pause (Space)").clicked() {
+            if ui.add_sized([84.0, 24.0], egui::Button::new(label)).on_hover_text(&tip_play).clicked() {
                 p.toggle_play();
             }
-            if ui.button("Frame >").on_hover_text("Next frame (Right)").clicked() {
+            if ui.button("Frame >").on_hover_text(&tip_next).clicked() {
                 p.step(1);
             }
-            if ui.button(">|").on_hover_text("Last frame (End)").clicked() {
+            if ui.button(">|").on_hover_text(&tip_last).clicked() {
                 p.pause();
                 let last = p.frame_count().saturating_sub(1);
                 p.goto_frame(last);
@@ -198,11 +209,13 @@ fn transport_row(ui: &mut egui::Ui, st: &mut AppState) {
             ui.separator();
             ui.label("Speed");
             let mut speed = p.clock.speed;
-            egui::ComboBox::from_id_salt("speed").width(64.0).selected_text(format_speed(speed)).show_ui(ui, |ui| {
+            let cb = egui::ComboBox::from_id_salt("speed").width(64.0).selected_text(format_speed(speed)).show_ui(ui, |ui| {
+                ui.set_min_width(64.0);
                 for s in SPEEDS {
                     ui.selectable_value(&mut speed, *s, format_speed(*s));
                 }
             });
+            cb.response.on_hover_text(&tip_speed);
             if (speed - p.clock.speed).abs() > 1e-9 {
                 p.set_speed(speed);
             }
@@ -211,7 +224,7 @@ fn transport_row(ui: &mut egui::Ui, st: &mut AppState) {
             let on = p.audio_enabled && has_audio;
             let label = if on { "Audio: on" } else { "Audio: off" };
             let r = ui.add_enabled(has_audio, egui::Button::new(label).selected(on)).on_hover_text(if has_audio {
-                format!("Toggle audio (M). {} Audio plays at 1x speed only.", p.audio_status)
+                format!("{tip_audio}. {} Audio plays at 1x speed only.", p.audio_status)
             } else {
                 p.audio_status.clone()
             });
@@ -220,16 +233,16 @@ fn transport_row(ui: &mut egui::Ui, st: &mut AppState) {
                 p.set_audio_enabled(v);
             }
             ui.separator();
-            if ui.button("|< Flag").on_hover_text("Previous flag (,)").clicked() {
+            if ui.button("|< Flag").on_hover_text(&tip_fprev).clicked() {
                 st.prev_flag();
             }
-            if ui.button("+ Flag").on_hover_text("Add a flag at this frame (F)").clicked() {
+            if ui.button("+ Flag").on_hover_text(&tip_fadd).clicked() {
                 if let Some(id) = st.add_flag_here("") {
                     st.flag_editing = Some(id);
                     st.flag_edit_focus = true;
                 }
             }
-            if ui.button("Flag >|").on_hover_text("Next flag (.)").clicked() {
+            if ui.button("Flag >|").on_hover_text(&tip_fnext).clicked() {
                 st.next_flag();
             }
         });

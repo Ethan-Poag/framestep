@@ -1,11 +1,12 @@
-//! Application shell: eframe `App`, global state, dock layout, menu and hotkeys.
+//! Application shell: eframe `App`, global state, dock layout, menu, hotkey dispatch, settings.
 
 use crate::browser::{default_start_dir, FolderBrowser};
+use crate::hotkeys::{Action, KeyBinding};
 use crate::player::Player;
-use crate::playback::SPEEDS;
+use crate::settings::{Settings, Theme};
 use crate::shots::AutoReturn;
 use crate::state_shots::{CaptureState, ShotEntry};
-use crate::ui::{default_layout, Tab, Viewer};
+use crate::ui::{default_layout, layout_is_valid, Tab, Viewer};
 use egui_dock::{DockArea, DockState};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -28,6 +29,30 @@ impl FocusMode {
             FocusMode::TileGrid => "Tile grid",
         }
     }
+    pub fn action(self) -> Action {
+        match self {
+            FocusMode::VideoOnly => Action::ViewVideo,
+            FocusMode::VideoAndShot => Action::ViewVideoShot,
+            FocusMode::ScreenshotOnly => Action::ViewShot,
+            FocusMode::TileGrid => Action::ViewTiles,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Hotkeys,
+    Stamp,
+    Export,
+    Annotations,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderTarget {
+    Browser,
+    ExportFolder,
 }
 
 pub struct AppState {
@@ -35,7 +60,19 @@ pub struct AppState {
     pub browser: FolderBrowser,
     pub player: Option<Player>,
     pub focus_mode: FocusMode,
-    folder_dialog: Option<Receiver<Option<PathBuf>>>,
+    pub folder_dialog: Option<(FolderTarget, Receiver<Option<PathBuf>>)>,
+    // ---- settings (M5) ----
+    pub settings: Settings,
+    pub settings_dir: PathBuf,
+    pub settings_dirty_since: Option<f64>,
+    pub settings_open: bool,
+    pub settings_tab: SettingsTab,
+    pub rebinding: Option<Action>,
+    /// (action being bound, new binding, action that already uses it)
+    pub rebind_conflict: Option<(Action, KeyBinding, Action)>,
+    pub settings_preview: Option<egui::TextureHandle>,
+    pub confirm_reset_settings: bool,
+    last_browser_dir: PathBuf,
     // ---- screenshots (M2) ----
     pub project: Option<crate::project::Project>,
     pub shots: Vec<ShotEntry>,
@@ -51,7 +88,6 @@ pub struct AppState {
     pub tile_cache: std::collections::HashMap<(String, u64), (egui::TextureHandle, u64)>,
     pub confirm_delete: Option<usize>,
     pub editor: crate::editor::Editor,
-    pub export_jpeg: bool,
     // ---- flags (M4) ----
     pub flags: crate::flags::Flags,
     pub flag_editing: Option<u32>,
@@ -65,8 +101,16 @@ pub struct AppState {
     pub capture_drag: Option<(egui::Pos2, egui::Pos2)>,
 }
 
+pub fn apply_theme(ctx: &egui::Context, t: Theme) {
+    ctx.set_theme(match t {
+        Theme::Dark => egui::ThemePreference::Dark,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::System => egui::ThemePreference::System,
+    });
+}
+
 impl AppState {
-    /// Advance time-based behaviour: the auto-return to the tile grid and toast expiry.
+    /// Advance time-based behaviour: the auto-return to the tile grid, toasts, deferred saves.
     pub fn update_timers(&mut self, now: f64) {
         self.now = now;
         if !self.flags_checked && self.player.as_ref().map(|p| p.ready()).unwrap_or(false) {
@@ -80,10 +124,57 @@ impl AppState {
         if matches!(&self.toast, Some((_, t)) if *t < now) {
             self.toast = None;
         }
+        // remember the last folder
+        if self.browser.dir != self.last_browser_dir {
+            self.last_browser_dir = self.browser.dir.clone();
+            self.settings.last_folder = Some(self.browser.dir.display().to_string());
+            self.mark_settings_dirty();
+        }
+        self.save_settings_if_due(now);
+    }
+
+    pub fn mark_settings_dirty(&mut self) {
+        if self.settings_dirty_since.is_none() {
+            self.settings_dirty_since = Some(self.now);
+        }
+    }
+
+    fn save_settings_if_due(&mut self, now: f64) {
+        if matches!(self.settings_dirty_since, Some(t) if now - t > 0.6) {
+            self.save_settings_now();
+        }
+    }
+
+    pub fn save_settings_now(&mut self) {
+        self.settings_dirty_since = None;
+        if let Err(e) = self.settings.save_to(&self.settings_dir) {
+            let m = format!("Cannot save settings: {e}");
+            self.toast(m);
+        }
+    }
+
+    /// Editor defaults (new-object colour/width/size) <-> settings.
+    pub fn sync_editor_from_settings(&mut self) {
+        self.editor.color = self.settings.annotation.color;
+        self.editor.width = self.settings.annotation.width;
+        self.editor.text_size = self.settings.annotation.text_size;
+    }
+
+    pub fn sync_settings_from_editor(&mut self) {
+        let a = &mut self.settings.annotation;
+        if a.color != self.editor.color || a.width != self.editor.width || a.text_size != self.editor.text_size {
+            a.color = self.editor.color;
+            a.width = self.editor.width;
+            a.text_size = self.editor.text_size;
+            self.mark_settings_dirty();
+        }
     }
 
     pub fn open_video(&mut self, path: PathBuf) {
         self.player = Some(Player::open(&self.ctx, path));
+        if let Some(p) = self.player.as_mut() {
+            p.audio_enabled = self.settings.audio_default;
+        }
         self.capture = CaptureState::Idle;
         self.auto_return.cancel();
         self.load_project_for_player();
@@ -96,40 +187,79 @@ impl AppState {
 
     /// Native folder dialog on a helper thread so the UI keeps running.
     pub fn pick_folder(&mut self) {
+        self.pick_folder_for(FolderTarget::Browser);
+    }
+
+    pub fn pick_folder_for(&mut self, target: FolderTarget) {
         if self.folder_dialog.is_some() {
             return;
         }
         let (tx, rx) = channel();
-        let start = self.browser.dir.clone();
+        let start = match target {
+            FolderTarget::Browser => self.browser.dir.clone(),
+            FolderTarget::ExportFolder => self.export_dir().unwrap_or_else(|| self.browser.dir.clone()),
+        };
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let r = rfd::FileDialog::new().set_directory(start).set_title("Choose a folder of videos").pick_folder();
+            let r = rfd::FileDialog::new().set_directory(start).set_title("Choose a folder").pick_folder();
             let _ = tx.send(r);
             ctx.request_repaint();
         });
-        self.folder_dialog = Some(rx);
+        self.folder_dialog = Some((target, rx));
     }
 }
 
 pub struct FrameStepApp {
     dock: DockState<Tab>,
     pub st: AppState,
+    last_layout_check: f64,
 }
 
 impl FrameStepApp {
     /// `arg` may be a video file (opens it and browses its folder) or a folder.
     pub fn new(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>) -> Self {
+        Self::new_with_settings_dir(ctx, arg, start_frame, crate::settings::config_dir())
+    }
+
+    /// Like `new`, but with settings in a throw-away folder (used by tests).
+    pub fn new_for_test(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>) -> Self {
+        let dir = std::env::temp_dir().join(format!("framestep-test-config-{}", std::process::id()));
+        Self::new_with_settings_dir(ctx, arg, start_frame, dir)
+    }
+
+    pub fn new_with_settings_dir(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>, settings_dir: PathBuf) -> Self {
+        let settings = Settings::load_from(&settings_dir);
+        let remembered = settings.last_folder.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
         let (dir, video) = match arg {
             Some(p) if p.is_file() => (p.parent().map(|d| if d.as_os_str().is_empty() { PathBuf::from(".") } else { d.to_path_buf() }).unwrap_or_else(default_start_dir), Some(p)),
             Some(p) if p.is_dir() => (p, None),
-            _ => (default_start_dir(), None),
+            _ => (remembered.unwrap_or_else(default_start_dir), None),
         };
+        apply_theme(ctx, settings.theme);
+        ctx.set_zoom_factor(settings.ui_scale);
+        let browser = FolderBrowser::new(ctx, dir);
+        let dock = settings
+            .layout
+            .as_ref()
+            .and_then(|v| serde_json::from_value::<DockState<Tab>>(v.clone()).ok())
+            .filter(layout_is_valid)
+            .unwrap_or_else(default_layout);
         let mut st = AppState {
             ctx: ctx.clone(),
-            browser: FolderBrowser::new(ctx, dir),
+            last_browser_dir: browser.dir.clone(),
+            browser,
             player: None,
             focus_mode: FocusMode::VideoOnly,
             folder_dialog: None,
+            settings,
+            settings_dir,
+            settings_dirty_since: None,
+            settings_open: false,
+            settings_tab: SettingsTab::General,
+            rebinding: None,
+            rebind_conflict: None,
+            settings_preview: None,
+            confirm_reset_settings: false,
             project: None,
             shots: vec![],
             selected: None,
@@ -142,7 +272,6 @@ impl FrameStepApp {
             tile_cache: Default::default(),
             confirm_delete: None,
             editor: Default::default(),
-            export_jpeg: false,
             flags: Default::default(),
             flag_editing: None,
             saved_frame_count: 0,
@@ -152,109 +281,62 @@ impl FrameStepApp {
             flags_checked: false,
             capture_drag: None,
         };
+        st.sync_editor_from_settings();
         if let Some(v) = video {
             st.open_video(crate::clean_canonical(&v));
             if let Some(p) = st.player.as_mut() {
                 p.goto_on_open = start_frame;
             }
         }
-        Self { dock: default_layout(), st }
+        Self { dock, st, last_layout_check: 0.0 }
     }
 
+    /// Dispatch key presses through the rebindable hotkey map.
     fn hotkeys(&mut self, ctx: &egui::Context) {
-        use egui::Key;
-        if ctx.egui_wants_keyboard_input() {
+        if self.st.rebinding.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.st.capture == CaptureState::Armed {
-            self.st.cancel_capture();
-        }
-        // annotation editing shortcuts (screenshot view only)
-        if self.st.focus_mode == FocusMode::ScreenshotOnly {
-            if let Some(idx) = self.st.selected.filter(|&i| i < self.st.shots.len()) {
-                let (undo, redo, del, esc) = ctx.input(|i| {
-                    (
-                        i.key_pressed(Key::Z) && i.modifiers.command && !i.modifiers.shift,
-                        (i.key_pressed(Key::Y) && i.modifiers.command) || (i.key_pressed(Key::Z) && i.modifiers.command && i.modifiers.shift),
-                        i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
-                        i.key_pressed(Key::Escape),
-                    )
-                });
-                if undo {
-                    self.st.undo(idx);
-                }
-                if redo {
-                    self.st.redo(idx);
-                }
-                if del {
-                    self.st.delete_selected(idx);
-                }
-                if esc {
-                    self.st.editor.selected = None;
-                    self.st.editor.tool = crate::editor::Tool::Select;
-                }
-            }
-        }
-        let (fkey, nextf, prevf) = ctx.input(|i| (i.key_pressed(Key::F) && !i.modifiers.any(), i.key_pressed(Key::Period) && !i.modifiers.any(), i.key_pressed(Key::Comma) && !i.modifiers.any()));
-        if fkey {
-            if let Some(id) = self.st.add_flag_here("") {
-                self.st.flag_editing = Some(id);
-                self.st.flag_edit_focus = true;
-            }
-        }
-        if nextf {
-            self.st.next_flag();
-        }
-        if prevf {
-            self.st.prev_flag();
-        }
-        if ctx.input(|i| i.key_pressed(Key::S) && !i.modifiers.any()) {
-            self.st.begin_capture();
-        }
-        let Some(p) = self.st.player.as_mut() else { return };
-        if !p.ready() {
-            return;
-        }
-        let (space, left, right, home, end, slower, faster, mute, shift) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::Space),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::Home),
-                i.key_pressed(Key::End),
-                i.key_pressed(Key::OpenBracket),
-                i.key_pressed(Key::CloseBracket),
-                i.key_pressed(Key::M),
-                i.modifiers.shift,
-            )
+        let presses: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
         });
-        let jump = if shift { 10 } else { 1 };
-        if space {
-            p.toggle_play();
+        for (key, m) in presses {
+            self.st.dispatch_key(key, m.command, m.shift, m.alt);
         }
-        if left {
-            p.step(-jump);
+    }
+
+    pub fn dock_state(&self) -> &DockState<Tab> {
+        &self.dock
+    }
+
+    pub fn set_dock(&mut self, d: DockState<Tab>) {
+        self.dock = d;
+    }
+
+    /// Everything `on_exit` does: save pending edits, the layout and the settings.
+    pub fn save_all(&mut self) {
+        self.st.flush_dirty();
+        if let Some(v) = crate::ui::layout_to_json(&self.dock) {
+            self.st.settings.layout = Some(v);
         }
-        if right {
-            p.step(jump);
+        self.st.save_settings_now();
+    }
+
+    fn persist_layout(&mut self, now: f64) {
+        if now - self.last_layout_check < 1.5 {
+            return;
         }
-        if home {
-            p.pause();
-            p.goto_frame(0);
-        }
-        if end {
-            p.pause();
-            let l = p.frame_count().saturating_sub(1);
-            p.goto_frame(l);
-        }
-        if slower || faster {
-            let cur = SPEEDS.iter().position(|s| (s - p.clock.speed).abs() < 1e-9).unwrap_or(4);
-            let n = if faster { (cur + 1).min(SPEEDS.len() - 1) } else { cur.saturating_sub(1) };
-            p.set_speed(SPEEDS[n]);
-        }
-        if mute && p.has_audio() {
-            let v = !p.audio_enabled;
-            p.set_audio_enabled(v);
+        self.last_layout_check = now;
+        if let Some(v) = crate::ui::layout_to_json(&self.dock) {
+            if self.st.settings.layout.as_ref() != Some(&v) {
+                self.st.settings.layout = Some(v);
+                self.st.mark_settings_dirty();
+            }
         }
     }
 }
@@ -264,11 +346,18 @@ impl eframe::App for FrameStepApp {
         let ctx = ui.ctx().clone();
         // Background work
         self.st.browser.poll(&ctx);
-        if let Some(rx) = &self.st.folder_dialog {
+        if let Some((target, rx)) = &self.st.folder_dialog {
+            let target = *target;
             match rx.try_recv() {
                 Ok(Some(p)) => {
                     self.st.folder_dialog = None;
-                    self.st.browser.navigate(p);
+                    match target {
+                        FolderTarget::Browser => self.st.browser.navigate(p),
+                        FolderTarget::ExportFolder => {
+                            self.st.settings.export.folder = Some(p.display().to_string());
+                            self.st.mark_settings_dirty();
+                        }
+                    }
                 }
                 Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => self.st.folder_dialog = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -276,7 +365,8 @@ impl eframe::App for FrameStepApp {
         }
         let now = ctx.input(|i| i.time);
         self.st.update_timers(now);
-        if self.st.auto_return.pending() || self.st.toast.is_some() {
+        self.persist_layout(now);
+        if self.st.auto_return.pending() || self.st.toast.is_some() || self.st.settings_dirty_since.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.st.gc_textures(&ctx);
@@ -292,13 +382,21 @@ impl eframe::App for FrameStepApp {
                         self.st.pick_folder();
                         ui.close();
                     }
+                    let tip = self.st.tip("Settings…", Action::OpenSettings);
+                    if ui.button(tip).clicked() {
+                        self.st.settings_open = true;
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui.button("Quit").clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
                 ui.menu_button("View", |ui| {
                     for m in FocusMode::ALL {
-                        if ui.radio_value(&mut self.st.focus_mode, m, m.label()).clicked() {
+                        let label = self.st.tip(m.label(), m.action());
+                        if ui.radio(self.st.focus_mode == m, label).clicked() {
+                            self.st.set_focus_mode(m);
                             ui.close();
                         }
                     }
@@ -309,23 +407,27 @@ impl eframe::App for FrameStepApp {
                     }
                 });
                 ui.menu_button("Help", |ui| {
-                    ui.label("Space  play / pause");
-                    ui.label("Left / Right  previous / next frame (Shift: 10 frames)");
-                    ui.label("Home / End  first / last frame");
-                    ui.label("[ / ]  slower / faster");
-                    ui.label("M  audio on / off");
-                    ui.label("F  add a flag at this frame; . / ,  next / previous flag");
-                    ui.label("S  take a screenshot (drag a rectangle; Esc cancels)");
-                    ui.label("Drag the panel titles to rearrange the layout.");
+                    if ui.button("Keyboard shortcuts…").clicked() {
+                        self.st.settings_open = true;
+                        self.st.settings_tab = SettingsTab::Hotkeys;
+                        ui.close();
+                    }
+                    ui.label("Drag panel titles to rearrange the layout.");
+                    ui.label("Settings are stored in:");
+                    ui.weak(self.st.settings_dir.display().to_string());
+                    ui.label(format!("FrameStep {}", env!("CARGO_PKG_VERSION")));
                 });
             });
         });
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let style = egui_dock::Style::from_egui(ui.style().as_ref());
-            DockArea::new(&mut self.dock)
-                .style(style)
-                .show_inside(ui, &mut Viewer { st: &mut self.st });
+            DockArea::new(&mut self.dock).style(style).show_inside(ui, &mut Viewer { st: &mut self.st });
         });
+        crate::ui::settings_window::show(&ctx, &mut self.st);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_all();
     }
 }

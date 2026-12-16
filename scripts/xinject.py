@@ -119,7 +119,9 @@ def main():
             elif op == "key": key(p[1], p[2:])
             elif op == "type":
                 for ch in line[len("type "):]:
-                    key({" ": "space"}.get(ch, ch.lower()), ["shift"] if ch.isupper() else [])
+                    sym = {" ": ("space", False), "{": ("braceleft", True), "}": ("braceright", True), ".": ("period", False), "-": ("minus", False), "_": ("underscore", True), "|": ("bar", True), "#": ("numbersign", True), ">": ("greater", True), "/": ("slash", False)}
+                    name, sh = sym.get(ch, (ch.lower(), ch.isupper()))
+                    key(name, ["shift"] if sh else [])
             elif op == "shot":
                 p[1] = p[1].replace("$OUT", os.environ.get("OUT", "/tmp/shot"))
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "x11grab", "-video_size", f"{W}x{H}",

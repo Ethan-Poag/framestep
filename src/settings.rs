@@ -1,0 +1,320 @@
+//! Persistent user settings (JSON in the per-user config dir).
+//!
+//! * Windows: `%APPDATA%\FrameStep\settings.json`
+//! * Linux:   `$XDG_CONFIG_HOME/framestep/settings.json` or `~/.config/framestep/settings.json`
+//! * Override with the `FRAMESTEP_CONFIG_DIR` environment variable (used by tests).
+//!
+//! Every field has a default, unknown fields are ignored, and a corrupt file is moved to
+//! `settings.json.bad` instead of breaking start-up.
+
+use crate::annotations::Rgba;
+use crate::hotkeys::Hotkeys;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+    pub fn label(self) -> &'static str {
+        match self {
+            Corner::TopLeft => "Top left",
+            Corner::TopRight => "Top right",
+            Corner::BottomLeft => "Bottom left",
+            Corner::BottomRight => "Bottom right",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StampSettings {
+    /// Placeholders: {file} {filename} {time} {frame}
+    pub template: String,
+    pub corner: Corner,
+    /// Font size in image pixels; 0 = automatic (scaled to the crop).
+    pub font_size: f32,
+    pub margin: f32,
+    pub color: Rgba,
+    pub background: bool,
+    pub bg_color: Rgba,
+}
+
+impl Default for StampSettings {
+    fn default() -> Self {
+        Self {
+            template: crate::shots::DEFAULT_STAMP_TEMPLATE.to_string(),
+            corner: Corner::TopLeft,
+            font_size: 0.0,
+            margin: 6.0,
+            color: [255, 255, 255, 255],
+            background: true,
+            bg_color: [0, 0, 0, 170],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportSettings {
+    pub jpeg: bool,
+    pub jpeg_quality: u8,
+    /// Export folder; `None` = `<video folder>/.framestep/exports`. A relative path is relative to the video folder.
+    pub folder: Option<String>,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self { jpeg: false, jpeg_quality: 92, folder: None }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnnotationDefaults {
+    pub color: Rgba,
+    pub width: f32,
+    pub text_size: f32,
+}
+
+impl Default for AnnotationDefaults {
+    fn default() -> Self {
+        Self { color: [255, 40, 40, 255], width: 4.0, text_size: 28.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub theme: Theme,
+    /// egui zoom factor (UI scale).
+    pub ui_scale: f32,
+    /// Audio on/off when a video is opened.
+    pub audio_default: bool,
+    /// Seconds before the screenshot view returns to the tile grid after a capture (0 = never).
+    pub auto_return_secs: f64,
+    pub last_folder: Option<String>,
+    pub stamp: StampSettings,
+    pub export: ExportSettings,
+    pub annotation: AnnotationDefaults,
+    pub hotkeys: Hotkeys,
+    /// Serialised egui_dock layout.
+    pub layout: Option<serde_json::Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            theme: Theme::Dark,
+            ui_scale: 1.0,
+            audio_default: true,
+            auto_return_secs: 20.0,
+            last_folder: None,
+            stamp: StampSettings::default(),
+            export: ExportSettings::default(),
+            annotation: AnnotationDefaults::default(),
+            hotkeys: Hotkeys::default(),
+            layout: None,
+        }
+    }
+}
+
+/// Per-user configuration directory for FrameStep.
+pub fn config_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("FRAMESTEP_CONFIG_DIR") {
+        return PathBuf::from(d);
+    }
+    #[cfg(windows)]
+    {
+        if let Some(a) = std::env::var_os("APPDATA") {
+            return PathBuf::from(a).join("FrameStep");
+        }
+    }
+    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(x).join("framestep");
+    }
+    if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        return PathBuf::from(h).join(".config").join("framestep");
+    }
+    PathBuf::from(".framestep-config")
+}
+
+impl Settings {
+    pub fn path_in(dir: &Path) -> PathBuf {
+        dir.join("settings.json")
+    }
+
+    /// Load from `dir`. Missing file -> defaults. Corrupt file -> defaults, old file kept as `.bad`.
+    pub fn load_from(dir: &Path) -> Settings {
+        let path = Self::path_in(dir);
+        let Ok(bytes) = std::fs::read(&path) else { return Settings::default() };
+        match serde_json::from_slice::<Settings>(&bytes) {
+            Ok(mut s) => {
+                s.sanitize();
+                s
+            }
+            Err(e) => {
+                eprintln!("settings: {} is not valid ({e}); using defaults", path.display());
+                let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+                Settings::default()
+            }
+        }
+    }
+
+    pub fn save_to(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let path = Self::path_in(dir);
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::rename(tmp, path)
+    }
+
+    pub fn load() -> Settings {
+        Self::load_from(&config_dir())
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&config_dir())
+    }
+
+    /// Clamp values to sane ranges (hand-edited files).
+    pub fn sanitize(&mut self) {
+        self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.5, 3.0) } else { 1.0 };
+        self.auto_return_secs = if self.auto_return_secs.is_finite() { self.auto_return_secs.clamp(0.0, 3600.0) } else { 20.0 };
+        self.export.jpeg_quality = self.export.jpeg_quality.clamp(1, 100);
+        self.annotation.width = self.annotation.width.clamp(1.0, 100.0);
+        self.annotation.text_size = self.annotation.text_size.clamp(6.0, 400.0);
+        self.stamp.font_size = self.stamp.font_size.clamp(0.0, 400.0);
+        self.stamp.margin = self.stamp.margin.clamp(0.0, 200.0);
+    }
+
+    /// Folder for exports of a video that lives in `video_folder`.
+    pub fn export_dir(&self, video_folder: &Path) -> PathBuf {
+        match self.export.folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(f) => {
+                let p = PathBuf::from(f);
+                if p.is_absolute() { p } else { video_folder.join(p) }
+            }
+            None => video_folder.join(crate::project::DIR_NAME).join("exports"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("framestep-settings-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn defaults_round_trip_through_json() {
+        let s = Settings::default();
+        let json = serde_json::to_string_pretty(&s).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(s, back);
+    }
+
+    #[test]
+    fn save_and_load_changed_settings() {
+        let dir = tmp("save");
+        let mut s = Settings::default();
+        s.theme = Theme::Light;
+        s.ui_scale = 1.25;
+        s.audio_default = false;
+        s.auto_return_secs = 7.5;
+        s.last_folder = Some("/data/whales".into());
+        s.stamp.template = "{file} | {time} | f{frame}".into();
+        s.stamp.corner = Corner::BottomRight;
+        s.stamp.font_size = 22.0;
+        s.stamp.color = [255, 255, 0, 255];
+        s.export.jpeg = true;
+        s.export.jpeg_quality = 70;
+        s.export.folder = Some("out".into());
+        s.annotation.color = [0, 0, 255, 255];
+        s.annotation.width = 9.0;
+        s.hotkeys.bind(crate::hotkeys::Action::Capture, crate::hotkeys::KeyBinding::new(egui::Key::C), false).unwrap();
+        s.save_to(&dir).unwrap();
+        let back = Settings::load_from(&dir);
+        assert_eq!(s, back);
+        assert!(!dir.join("settings.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_gives_defaults_and_partial_file_fills_in() {
+        let dir = tmp("partial");
+        assert_eq!(Settings::load_from(&dir), Settings::default());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path_in(&dir), r#"{"theme":"Light","stamp":{"corner":"TopRight"},"future_field":123}"#).unwrap();
+        let s = Settings::load_from(&dir);
+        assert_eq!(s.theme, Theme::Light);
+        assert_eq!(s.stamp.corner, Corner::TopRight);
+        assert_eq!(s.stamp.template, crate::shots::DEFAULT_STAMP_TEMPLATE);
+        assert_eq!(s.auto_return_secs, 20.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_defaults_used() {
+        let dir = tmp("corrupt");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path_in(&dir), "{ not json").unwrap();
+        assert_eq!(Settings::load_from(&dir), Settings::default());
+        assert!(dir.join("settings.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let dir = tmp("clamp");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path_in(&dir), r#"{"ui_scale":50,"auto_return_secs":-3,"export":{"jpeg_quality":0}}"#).unwrap();
+        let s = Settings::load_from(&dir);
+        assert_eq!(s.ui_scale, 3.0);
+        assert_eq!(s.auto_return_secs, 0.0);
+        assert_eq!(s.export.jpeg_quality, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_dir_resolution() {
+        let mut s = Settings::default();
+        let vf = Path::new("/videos/whales");
+        assert_eq!(s.export_dir(vf), vf.join(".framestep/exports"));
+        s.export.folder = Some("/abs/out".into());
+        assert_eq!(s.export_dir(vf), PathBuf::from("/abs/out"));
+        s.export.folder = Some("rel/out".into());
+        assert_eq!(s.export_dir(vf), vf.join("rel/out"));
+        s.export.folder = Some("  ".into());
+        assert_eq!(s.export_dir(vf), vf.join(".framestep/exports"));
+    }
+
+    #[test]
+    fn config_dir_honours_override() {
+        // (only checks the pure resolution order; env is process-global so use a unique value)
+        std::env::set_var("FRAMESTEP_CONFIG_DIR", "/tmp/fs-config-override-test");
+        assert_eq!(config_dir(), PathBuf::from("/tmp/fs-config-override-test"));
+        std::env::remove_var("FRAMESTEP_CONFIG_DIR");
+    }
+}

@@ -239,3 +239,65 @@ every file has `"version": 1` for migrations. Paths are relative to the video fo
 
 Settings (M5) live in the OS config dir (`%APPDATA%\FrameStep\settings.json` / `~/.config/framestep/settings.json`):
 `{ "version": 1, "hotkeys": { "play_pause": "Space", "step_back": "ArrowLeft", ... }, "audio_default": true, "layout": <egui_dock state> }`.
+
+
+---
+
+# As built (milestones 2-5)
+
+The plan above was followed with these differences / additions. Where this section and the sections above
+disagree, **this section is current**.
+
+## Module layout (final)
+
+```
+src/
+  main.rs, lib.rs
+  media/            timebase, index, decoder, worker, audio, thumbnail           (M1, unchanged)
+  playback.rs  player.rs  browser.rs                                            (M1)
+  app.rs            AppState (all UI state), FrameStepApp (eframe), menu, settings dispatch
+  actions.rs        Action execution (`run_action`, `dispatch_key`) - used by hotkeys, UI and tests
+  hotkeys.rs        Action enum, KeyBinding, Hotkeys map: conflicts, rebinding, tolerant serde  (M5)
+  settings.rs       Settings (+ stamp/export/annotation defaults), config dir, atomic save    (M5)
+  shots.rs          crop mapping (screen rect -> native pixels), stamp text/file names, AutoReturn (M2)
+  state_shots.rs    capture / save / load / export / texture cache (AppState methods)      (M2)
+  annotations.rs    vector model, hit testing, handles, undo/redo History                   (M3)
+  render.rs         tiny-skia + ab_glyph rasteriser shared by the editor and the export     (M3)
+  editor.rs         tool state + editing commands (AppState methods)                        (M3)
+  flags.rs, state_flags.rs   flag model + commands                                          (M4)
+  project.rs        `.framestep` folder I/O, atomic writes, batch export                    (M2-M4)
+  ui/               browser_panel, focus, shot_view, tiles, tools, flags_panel, timeline, settings_window
+tests/              frame_accuracy, player_logic, audio_path, m2_screenshots, m3_annotations, m4_flags, m5_settings
+scripts/            make_testdata.sh, xinject.py (XTest input injection), gui_run.sh, gui/*.txt scenarios, screenshot_*.sh
+```
+
+All behaviour lives in `AppState` methods (not in widget code) so the headless tests drive exactly what the GUI calls.
+
+## Capture and crop (M2)
+`shots::crop_from_screen_rect(video_rect, frame_w, frame_h, selection)` maps through the on-screen video rectangle
+(letterboxing/scaling irrelevant), clamps, rounds outward; `crop_frame` copies pixels from `Player::shown` (the exact
+decoded native frame on screen). The pristine PNG is written once and never changed.
+
+## `.framestep` format as built
+```
+<video folder>/.framestep/
+    shots/<stem>_<5m32s>_frame<N>[_2].png      pristine native-resolution crop
+    shots/<same>.json     { version, id, video, frame, second, frame_in_second, crop{x,y,w,h}, frame_size[w,h], created,
+                            annotations:[ {id, role:"normal"|"stamp", visible, color:[r,g,b,a], width, type:"rect"|"ellipse"|
+                            "arrow"|"line"|"freehand"|"text", ...geometry...} ] }
+    videos/<video file name>.json   { version, file, frame_count, flags:[{id, frame, time, label, color}] }
+    exports/              default export folder (configurable)
+```
+(The sketched hash-based `video-id` and `project.json` were not needed: the video file name keys the data, shots carry their video name.)
+Geometry fields: `rect/ellipse {a:[x,y], b:[x,y]}`, `arrow/line {from,to}`, `freehand {points:[[x,y],...]}`,
+`text {pos, text, size, bg:[r,g,b,a]|null}`; coordinates are image pixels.
+
+## Settings file (M5)
+`%APPDATA%\FrameStep\settings.json` (Windows) / `$XDG_CONFIG_HOME|~/.config/framestep/settings.json` (Linux), override
+`FRAMESTEP_CONFIG_DIR`. Fields: theme, ui_scale, audio_default, auto_return_secs, last_folder, stamp{template,corner,font_size,margin,color,
+background,bg_color}, export{jpeg,jpeg_quality,folder}, annotation{color,width,text_size}, hotkeys{Action:"Ctrl+Shift+Z"|null}, layout (egui_dock
+state, NaN rectangles normalised). Unknown fields are ignored, missing ones default, out-of-range values are clamped, a corrupt
+file is kept as `settings.json.bad`. Saved ~0.6 s after a change and on exit.
+
+## Threading additions
+Folder dialogs run on a helper thread; everything added in M2-M5 runs on the UI thread (rasterising a screenshot is milliseconds).
