@@ -206,6 +206,11 @@ pub struct Settings {
     pub nearest_when_zoomed: bool,
     /// Show the welcome / how-to dialog when FrameStep starts (the dialog has a "Don't show this again" box).
     pub show_welcome: bool,
+    /// Check GitHub for a newer release at start-up (at most once a day).
+    pub auto_update_check: bool,
+    /// Unix time of the last update check, and a version the user chose to skip.
+    pub last_update_check: u64,
+    pub skipped_version: Option<String>,
     /// After taking a screenshot: stay on the current view (default) or open the screenshot.
     pub after_capture: AfterCapture,
     /// Seconds before the screenshot view returns to the tile grid after a capture (0 = never).
@@ -228,6 +233,9 @@ impl Default for Settings {
             audio_default: true,
             nearest_when_zoomed: true,
             show_welcome: true,
+            auto_update_check: true,
+            last_update_check: 0,
+            skipped_version: None,
             after_capture: AfterCapture::Stay,
             auto_return_secs: 20.0,
             last_folder: None,

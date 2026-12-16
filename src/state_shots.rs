@@ -54,7 +54,10 @@ impl AppState {
             return;
         }
         p.pause();
-        if matches!(self.focus_mode, FocusMode::ScreenshotOnly | FocusMode::TileGrid) {
+        // The video must be visible to drag a rectangle on it. If we have to switch to the split view for that,
+        // remember the layout so it is put back when the capture is done or cancelled (a capture never changes the layout).
+        if matches!(self.focus_mode, FocusMode::ScreenshotOnly | FocusMode::TileGrid) && !self.fullscreen {
+            self.capture_prev_mode = Some(self.focus_mode);
             self.focus_mode = FocusMode::VideoAndShot;
         }
         if self.focus_mode == FocusMode::VideoAndShot {
@@ -65,6 +68,9 @@ impl AppState {
 
     pub fn cancel_capture(&mut self) {
         self.capture = CaptureState::Idle;
+        if let Some(m) = self.capture_prev_mode.take() {
+            self.focus_mode = m;
+        }
     }
 
     /// Take the screenshot: crop the frame currently shown (native resolution), stamp it, save
@@ -100,6 +106,7 @@ impl AppState {
         let idx = self.shots.len() - 1;
         self.select_shot(idx);
         self.capture = CaptureState::Idle;
+        let prev_mode = self.capture_prev_mode.take();
         let (sec, fis) = (self.shots[idx].meta.second, self.shots[idx].meta.frame_in_second);
         match self.settings.after_capture {
             crate::settings::AfterCapture::OpenScreenshot => {
@@ -113,7 +120,11 @@ impl AppState {
                 }
             }
             crate::settings::AfterCapture::Stay => {
-                // stay where the user is (video view, full screen, ...): only a small confirmation
+                // Keep the layout: put back the view we came from (tiles / screenshot view) if capturing had to
+                // show the video; the split view just shows the new screenshot in its screenshot pane.
+                if let Some(m) = prev_mode {
+                    self.focus_mode = m;
+                }
                 self.toast(format!("Saved shot {} frame{}", crate::media::timebase::format_stamp_time(sec), fis));
             }
         }

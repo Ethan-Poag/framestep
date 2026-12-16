@@ -36,7 +36,7 @@ pub fn guide(st: &AppState) -> Vec<(&'static str, Vec<String>)> {
             "4. Crop and capture a screenshot",
             vec![
                 format!("Pause on the frame you want and press {} (or the Capture button). Then drag a rectangle over the part of the picture you want. The screenshot is cut from the original video picture, at its full original quality - the size of your window does not matter.", k(Action::Capture)),
-                format!("Press {} to cancel. After you capture, you stay where you are and a small message confirms it (you can change this in Settings: \"After capture\"). Open the Screenshot view to see it.", k(Action::Cancel)),
+                format!("Press {} to cancel. After you capture, the layout does not change: you stay on the video (even in full screen) and a small message confirms it; in the split view the new screenshot appears in the screenshot half. If you prefer to jump to the screenshot, choose \"Switch to the screenshot view\" under Settings > After capture.", k(Action::Cancel)),
                 "The screenshot gets a stamp with the file name, the time and the frame number, for example \"whale01  5m32s  frame25\".".into(),
             ],
         ),

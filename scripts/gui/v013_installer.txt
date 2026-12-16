@@ -1,0 +1,9 @@
+# Installer wizard under wine (no silent flag): welcome -> installing -> finish page.
+sleep 5
+focus
+shot $OUT_1_welcome.png
+key Return
+sleep 1
+shot $OUT_2_installing.png
+sleep 14
+shot $OUT_3_finish.png

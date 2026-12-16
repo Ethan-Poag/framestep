@@ -127,7 +127,12 @@ pub struct AppState {
     pub fs_last_activity: f64,
     /// Which pane the arrow keys control when both the video and the screenshots are visible.
     pub pane_focus: PaneFocus,
+    /// Layout to restore after a capture that had to switch to the split view.
+    pub capture_prev_mode: Option<FocusMode>,
     pub welcome_open: bool,
+    pub update_state: crate::state_update::UpdateState,
+    pub update_dialog_open: bool,
+    pub update_rt: crate::state_update::UpdateRuntime,
     pub welcome_tab: WelcomeTab,
     /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
     pub space_pending: Option<bool>,
@@ -260,7 +265,11 @@ impl FrameStepApp {
 
     /// Like `new`, but with settings in a throw-away folder (used by tests).
     pub fn new_for_test(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>) -> Self {
-        let dir = std::env::temp_dir().join(format!("framestep-test-config-{}", std::process::id()));
+        // a fresh, unique folder per call (process ids repeat, e.g. under wine, and tests save settings)
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("framestep-test-config-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         Self::new_with_settings_dir(ctx, arg, start_frame, dir)
     }
 
@@ -324,7 +333,11 @@ impl FrameStepApp {
             fullscreen: false,
             fs_last_activity: 0.0,
             pane_focus: PaneFocus::Video,
+            capture_prev_mode: None,
             welcome_open: false,
+            update_state: Default::default(),
+            update_dialog_open: false,
+            update_rt: Default::default(),
             welcome_tab: WelcomeTab::Guide,
             space_pending: None,
         };
@@ -384,6 +397,11 @@ impl FrameStepApp {
                 self.st.dispatch_key(key, m.command, m.shift, m.alt);
             }
         }
+    }
+
+    /// Only the real program (not tests) asks GitHub for updates at start-up.
+    pub fn enable_startup_update_check(&mut self) {
+        self.st.update_rt.startup_check_enabled = true;
     }
 
     pub fn dock_state(&self) -> &DockState<Tab> {
@@ -456,6 +474,11 @@ impl FrameStepApp {
         if self.st.auto_return.pending() || self.st.toast.is_some() || self.st.settings_dirty_since.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        self.st.poll_update();
+        if self.st.update_rt.close_requested {
+            self.save_all();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.st.gc_textures(&ctx);
         self.hotkeys(&ctx);
         if let Some(p) = self.st.player.as_mut() {
@@ -510,6 +533,10 @@ impl FrameStepApp {
                         self.st.welcome_tab = WelcomeTab::Guide;
                         ui.close();
                     }
+                    if ui.button("Check for updates…").clicked() {
+                        self.st.check_for_updates(true);
+                        ui.close();
+                    }
                     if ui.button("Keyboard shortcuts…").clicked() {
                         self.st.settings_open = true;
                         self.st.settings_tab = SettingsTab::Hotkeys;
@@ -531,5 +558,6 @@ impl FrameStepApp {
         });
         crate::ui::settings_window::show(&ctx, &mut self.st);
         crate::ui::welcome::show(&ctx, &mut self.st);
+        crate::ui::update_dialog::show(&ctx, &mut self.st);
     }
 }

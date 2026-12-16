@@ -34,7 +34,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
-            Ok(Box::new(FrameStepApp::new(&cc.egui_ctx, arg, start_frame)))
+            {
+                let mut app = FrameStepApp::new(&cc.egui_ctx, arg, start_frame);
+                app.enable_startup_update_check();
+                Ok(Box::new(app))
+            }
         }),
     )
 }

@@ -54,3 +54,6 @@ and write there (nothing is shown when started by double-click, which is fine). 
   (uses MinGW `x86_64-w64-mingw32-windres`, already part of `framestep-win-build`'s toolchain). **Linux builds need no extra system packages for this.**
 * `assets/framestep.desktop` is a sample launcher: copy to `~/.local/share/applications/`, install the PNGs under
   `~/.local/share/icons/hicolor/<size>x<size>/apps/framestep.png`, and put `framestep` on PATH.
+
+## Windows installer and release assets
+`scripts/fetch_nsis.sh` (once, no root), then `scripts/build_installer.sh` produces `dist/FrameStep-Setup-v<ver>.exe`, `dist/FrameStep-Windows-v<ver>.zip` and their `.sha256` files. See docs/UPDATES.md for the update mechanism and the release process.

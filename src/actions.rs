@@ -19,6 +19,7 @@ impl AppState {
     }
 
     pub fn set_focus_mode(&mut self, m: FocusMode) {
+        self.capture_prev_mode = None; // an explicit choice wins over restoring the old layout
         self.focus_mode = m;
         self.pane_focus = crate::app::PaneFocus::Video;
         self.auto_return.cancel();

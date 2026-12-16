@@ -1,0 +1,10 @@
+# Windows updater under wine: the dialog appears by itself (start-up check), then "Update now" -> download, verify,
+# silent installer, restart as the new version.
+sleep 16
+focus
+shot $OUT_windows_dialog.png
+click 454 550
+sleep 1.5
+shot $OUT_windows_updating.png
+sleep 40
+shot $OUT_windows_relaunched.png

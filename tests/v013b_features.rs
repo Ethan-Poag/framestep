@@ -439,3 +439,51 @@ fn open_screenshot_setting_restores_the_old_behaviour() {
     assert_eq!(Settings::load_from(&cfg).after_capture, AfterCapture::OpenScreenshot);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn capture_never_changes_the_layout_in_any_view_unless_the_setting_says_so() {
+    let (mut app, dir) = open_app("layout", 100);
+    let crop = |i: u32| CropRect { x: 10 + i, y: 10, w: 64, h: 48 };
+    let mut n = 0;
+    for mode in [FocusMode::VideoOnly, FocusMode::VideoAndShot, FocusMode::TileGrid, FocusMode::ScreenshotOnly] {
+        for fullscreen in [false, true] {
+            if fullscreen && mode != FocusMode::VideoOnly && mode != FocusMode::TileGrid {
+                continue;
+            }
+            app.st.exit_fullscreen();
+            app.st.set_focus_mode(mode);
+            if fullscreen {
+                app.st.enter_fullscreen();
+            }
+            // the real flow: arm the capture (S), then finish the drag
+            app.st.begin_capture();
+            app.st.capture_crop(crop(n), 1.0 + n as f64).unwrap();
+            n += 1;
+            assert_eq!(app.st.focus_mode, mode, "layout changed by a capture started in {mode:?} (fullscreen={fullscreen})");
+            assert_eq!(app.st.fullscreen, fullscreen, "full screen state changed");
+            assert!(!app.st.auto_return.pending(), "no auto-return timer in keep-layout mode");
+            assert_eq!(app.st.selected, Some(app.st.shots.len() - 1), "new screenshot is selected (shown in the screenshot pane / tile highlight)");
+            assert!(app.st.toast.as_ref().unwrap().0.starts_with("Saved shot "), "confirmation toast");
+            // arming and cancelling also leaves the layout alone
+            app.st.begin_capture();
+            app.st.cancel_capture();
+            assert_eq!(app.st.focus_mode, mode, "cancelled capture changed the layout");
+        }
+    }
+    // an explicit view change while armed wins over restoring the old layout
+    app.st.exit_fullscreen();
+    app.st.set_focus_mode(FocusMode::TileGrid);
+    app.st.begin_capture();
+    app.st.set_focus_mode(FocusMode::VideoOnly);
+    app.st.capture_crop(crop(99), 50.0).unwrap();
+    assert_eq!(app.st.focus_mode, FocusMode::VideoOnly);
+    // the old behaviour only when the setting asks for it
+    app.st.settings.after_capture = AfterCapture::OpenScreenshot;
+    for mode in [FocusMode::VideoOnly, FocusMode::VideoAndShot, FocusMode::TileGrid] {
+        app.st.set_focus_mode(mode);
+        app.st.begin_capture();
+        app.st.capture_crop(crop(100), 60.0).unwrap();
+        assert_eq!(app.st.focus_mode, FocusMode::ScreenshotOnly, "switch-to-screenshot setting from {mode:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

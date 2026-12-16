@@ -102,10 +102,13 @@ fn general(ui: &mut egui::Ui, st: &mut AppState) {
         ui.label("Audio when opening a video");
         ui.checkbox(&mut s.audio_default, "On").on_hover_text("Audio can always be toggled with the Audio button during playback");
         ui.end_row();
+        ui.label("Updates");
+        ui.checkbox(&mut s.auto_update_check, "Check for a new version automatically (at most once a day)");
+        ui.end_row();
         ui.label("After capture");
         ui.vertical(|ui| {
-            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::Stay, "Stay on the current view (default)");
-            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::OpenScreenshot, "Open the screenshot");
+            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::Stay, "Keep the current layout (default)");
+            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::OpenScreenshot, "Switch to the screenshot view");
         });
         ui.end_row();
         ui.label("Magnified pixels");
