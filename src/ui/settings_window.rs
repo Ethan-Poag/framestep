@@ -1,7 +1,7 @@
 use crate::app::{AppState, FolderTarget, SettingsTab};
 use crate::annotations::{SIZE_MAX, SIZE_MIN};
 use crate::hotkeys::{Action, KeyBinding};
-use crate::settings::{Corner, ExportMode, OutputPreset, Settings, Theme};
+use crate::settings::{Corner, ExportMode, LockAxis, OutputPreset, RatioMode, Settings, Theme};
 use egui::Color32;
 
 fn c32(c: [u8; 4]) -> Color32 {
@@ -26,6 +26,7 @@ pub fn show(ctx: &egui::Context, st: &mut AppState) {
         ui.horizontal(|ui| {
             for (t, l) in [
                 (SettingsTab::General, "General"),
+                (SettingsTab::Welcome, "Welcome"),
                 (SettingsTab::Hotkeys, "Hotkeys"),
                 (SettingsTab::Stamp, "Stamp"),
                 (SettingsTab::Export, "Export"),
@@ -41,6 +42,7 @@ pub fn show(ctx: &egui::Context, st: &mut AppState) {
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match st.settings_tab {
             SettingsTab::General => general(ui, st),
+            SettingsTab::Welcome => welcome_tab(ui, st),
             SettingsTab::Hotkeys => hotkeys(ui, st, ctx),
             SettingsTab::Stamp => stamp(ui, st, ctx),
             SettingsTab::Export => export(ui, st),
@@ -67,6 +69,23 @@ pub fn show(ctx: &egui::Context, st: &mut AppState) {
     }
 }
 
+fn welcome_tab(ui: &mut egui::Ui, st: &mut AppState) {
+    ui.checkbox(&mut st.settings.show_welcome, "Show the welcome guide when FrameStep starts");
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui.button("Open the guide now").clicked() {
+            st.welcome_open = true;
+            st.welcome_tab = crate::app::WelcomeTab::Guide;
+        }
+        if ui.button("Show the keyboard shortcuts").clicked() {
+            st.welcome_open = true;
+            st.welcome_tab = crate::app::WelcomeTab::Shortcuts;
+        }
+    });
+    ui.add_space(6.0);
+    ui.weak("The guide explains opening videos, stepping frames, flags, screenshots, drawing, where files are saved, full screen, zoom and the export size. It is also under Help, or press the ? key.");
+}
+
 fn general(ui: &mut egui::Ui, st: &mut AppState) {
     let s = &mut st.settings;
     egui::Grid::new("general").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -82,6 +101,12 @@ fn general(ui: &mut egui::Ui, st: &mut AppState) {
         ui.end_row();
         ui.label("Audio when opening a video");
         ui.checkbox(&mut s.audio_default, "On").on_hover_text("Audio can always be toggled with the Audio button during playback");
+        ui.end_row();
+        ui.label("After capture");
+        ui.vertical(|ui| {
+            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::Stay, "Stay on the current view (default)");
+            ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::OpenScreenshot, "Open the screenshot");
+        });
         ui.end_row();
         ui.label("Magnified pixels");
         ui.checkbox(&mut s.nearest_when_zoomed, "Nearest-neighbor when zoomed in past 100%").on_hover_text("Screenshots and video frames that are shown larger than their real size keep sharp, square pixels instead of being smoothed. At or below 100% smooth scaling is used. Never changes the saved pixels.");
@@ -161,12 +186,10 @@ fn hotkeys(ui: &mut egui::Ui, st: &mut AppState, ctx: &egui::Context) {
             st.rebinding = None;
         }
     });
-    let mut group = "";
     egui::Grid::new("hotkeys").num_columns(4).spacing([12.0, 5.0]).striped(true).show(ui, |ui| {
-        for a in Action::ALL {
-            if a.group() != group {
-                group = a.group();
-                ui.label(egui::RichText::new(group).strong());
+        for a in Action::GROUPS.iter().flat_map(|g| Action::ALL.iter().filter(move |a| a.group() == *g)).copied() {
+            if Action::ALL.iter().find(|x| x.group() == a.group()) == Some(&a) {
+                ui.label(egui::RichText::new(a.group()).strong());
                 ui.end_row();
             }
             ui.label(a.label());
@@ -273,8 +296,25 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
                 }
             });
             ui.end_row();
-            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| ui.label("Output size"));
+            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| ui.label("Shape"));
             ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| {
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut e.ratio, RatioMode::Fixed, "Fixed ratio: exactly the output size below");
+                    ui.radio_value(&mut e.ratio, RatioMode::Free, "Free ratio: the crop keeps its shape, one side is locked");
+                });
+            });
+            ui.end_row();
+            ui.add_enabled_ui(e.mode != ExportMode::Native && e.ratio == RatioMode::Free, |ui| ui.label("Locked side"));
+            ui.add_enabled_ui(e.mode != ExportMode::Native && e.ratio == RatioMode::Free, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut e.free_lock, LockAxis::Height, "Height");
+                    ui.selectable_value(&mut e.free_lock, LockAxis::Width, "Width");
+                    ui.add(egui::DragValue::new(&mut e.free_px).range(16..=16384).suffix(" px"));
+                });
+            });
+            ui.end_row();
+            ui.add_enabled_ui(e.mode != ExportMode::Native && e.ratio == RatioMode::Fixed, |ui| ui.label("Output size"));
+            ui.add_enabled_ui(e.mode != ExportMode::Native && e.ratio == RatioMode::Fixed, |ui| {
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("preset").selected_text(e.preset.label()).show_ui(ui, |ui| {
                         for p in OutputPreset::ALL {
@@ -314,7 +354,7 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
     ui.add_space(6.0);
     ui.weak("A relative folder is relative to the video's folder. The format is the one used by the export buttons and hotkey.");
     ui.add_space(4.0);
-    ui.weak("Image pixels are only ever replicated (nearest neighbour), never smoothed. Integer fit uses the largest whole-number factor that fits the crop inside the output size and centres it on a canvas of exactly that size; fill exactly scales by a non-integer factor, so some pixel blocks are one pixel wider than others. Annotations and the stamp are drawn as crisp vectors at the output resolution. A crop larger than the output size is exported at native size. The untouched native crop is always kept in the .framestep folder.");
+    ui.weak("Image pixels are only ever replicated (nearest neighbour), never smoothed. Integer fit uses the largest whole-number factor that fits the crop inside the output size and centres it on a canvas of exactly that size; fill exactly scales by a non-integer factor, so some pixel blocks are one pixel wider than others. Annotations and the stamp are drawn as crisp vectors at the output resolution. Free ratio keeps the crop's own shape: the locked side comes out at exactly the number of pixels you set (integer fit pads only along that side). A crop larger than the target is exported at native size. The untouched native crop is always kept in the .framestep folder.");
 }
 
 fn annotations(ui: &mut egui::Ui, st: &mut AppState) {

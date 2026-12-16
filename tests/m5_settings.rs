@@ -142,6 +142,7 @@ fn auto_return_timer_setting() {
     let video = video_in(&vdir, "cfr30_gop12_bframes.mp4");
     let mut app = app_at(&cfg, Some(&video), 20);
     app.st.settings.auto_return_secs = 5.0;
+    app.st.settings.after_capture = framestep::settings::AfterCapture::OpenScreenshot;
     app.st.capture_crop(CropRect { x: 0, y: 0, w: 64, h: 64 }, 100.0).unwrap();
     app.st.update_timers(104.0);
     assert_eq!(app.st.focus_mode, FocusMode::ScreenshotOnly);

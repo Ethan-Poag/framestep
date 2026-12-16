@@ -5,7 +5,7 @@
 //! as antialiased vectors at the *output* resolution on top. The untouched native crop PNG in `.framestep/shots` is never changed.
 
 use crate::annotations::Rgba;
-use crate::settings::{ExportMode, ExportSettings};
+use crate::settings::{ExportMode, ExportSettings, LockAxis, RatioMode};
 
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
@@ -15,12 +15,15 @@ pub struct ExportOptions {
     pub out_w: u32,
     pub out_h: u32,
     pub border: Rgba,
+    pub ratio: RatioMode,
+    pub lock: LockAxis,
+    pub lock_px: u32,
 }
 
 impl ExportOptions {
     pub fn from_settings(s: &ExportSettings) -> Self {
         let (out_w, out_h) = s.output_size();
-        Self { jpeg: s.jpeg, quality: s.jpeg_quality, mode: s.mode, out_w, out_h, border: s.border }
+        Self { jpeg: s.jpeg, quality: s.jpeg_quality, mode: s.mode, out_w, out_h, border: s.border, ratio: s.ratio, lock: s.free_lock, lock_px: s.free_px }
     }
     pub fn with_jpeg(mut self, jpeg: bool) -> Self {
         self.jpeg = jpeg;
@@ -46,6 +49,9 @@ pub struct ExportPlan {
     pub factor: Option<u32>,
     /// True if a scaling mode was requested but the crop is larger than the output: exported at native size.
     pub native_fallback: bool,
+    /// Fixed W x H canvas, or free shape with one locked side (then `lock` is set).
+    pub ratio: RatioMode,
+    pub lock: Option<(LockAxis, u32)>,
 }
 
 impl ExportPlan {
@@ -63,7 +69,7 @@ impl ExportPlan {
 /// Decide the scaling for a `crop_w x crop_h` crop. Never downscales: a crop that does not fit inside
 /// `out_w x out_h` in both dimensions is exported at native size.
 pub fn plan(crop_w: u32, crop_h: u32, mode: ExportMode, out_w: u32, out_h: u32) -> ExportPlan {
-    let native = |fallback: bool| ExportPlan { mode: ExportMode::Native, out_w: crop_w, out_h: crop_h, img_x: 0, img_y: 0, img_w: crop_w, img_h: crop_h, crop_w, crop_h, factor: None, native_fallback: fallback };
+    let native = |fallback: bool| ExportPlan { mode: ExportMode::Native, out_w: crop_w, out_h: crop_h, img_x: 0, img_y: 0, img_w: crop_w, img_h: crop_h, crop_w, crop_h, factor: None, native_fallback: fallback, ratio: RatioMode::Fixed, lock: None };
     if mode == ExportMode::Native {
         return native(false);
     }
@@ -77,15 +83,57 @@ pub fn plan(crop_w: u32, crop_h: u32, mode: ExportMode, out_w: u32, out_h: u32) 
             let f = (out_w / cw).min(out_h / ch).max(1);
             let (iw, ih) = (cw * f, ch * f);
             let (x, y) = centre(iw, ih);
-            ExportPlan { mode, out_w, out_h, img_x: x, img_y: y, img_w: iw, img_h: ih, crop_w: cw, crop_h: ch, factor: Some(f), native_fallback: false }
+            ExportPlan { mode, out_w, out_h, img_x: x, img_y: y, img_w: iw, img_h: ih, crop_w: cw, crop_h: ch, factor: Some(f), native_fallback: false, ratio: RatioMode::Fixed, lock: None }
         }
         _ => {
             let s = (out_w as f64 / cw as f64).min(out_h as f64 / ch as f64);
             let iw = ((cw as f64 * s).round() as u32).clamp(1, out_w);
             let ih = ((ch as f64 * s).round() as u32).clamp(1, out_h);
             let (x, y) = centre(iw, ih);
-            ExportPlan { mode: ExportMode::FillExactly, out_w, out_h, img_x: x, img_y: y, img_w: iw, img_h: ih, crop_w: cw, crop_h: ch, factor: None, native_fallback: false }
+            ExportPlan { mode: ExportMode::FillExactly, out_w, out_h, img_x: x, img_y: y, img_w: iw, img_h: ih, crop_w: cw, crop_h: ch, factor: None, native_fallback: false, ratio: RatioMode::Fixed, lock: None }
         }
+    }
+}
+
+/// Free ratio: the output side `lock` is exactly `px` pixels, the other side follows the crop's shape.
+/// Integer fit replicates by the largest whole factor that fits the locked side and pads **only along that axis**;
+/// fill exactly scales by a non-integer factor so the locked side is exact with no padding at all.
+/// A crop whose locked side is already larger than `px` is exported at native size (never downscaled).
+pub fn plan_free(crop_w: u32, crop_h: u32, mode: ExportMode, lock: LockAxis, px: u32) -> ExportPlan {
+    let (cw, ch) = (crop_w.max(1), crop_h.max(1));
+    let mk = |mode, out: (u32, u32), img: (u32, u32), off: (u32, u32), factor, fallback| ExportPlan { mode, out_w: out.0, out_h: out.1, img_x: off.0, img_y: off.1, img_w: img.0, img_h: img.1, crop_w: cw, crop_h: ch, factor, native_fallback: fallback, ratio: RatioMode::Free, lock: Some((lock, px)) };
+    let c_lock = if lock == LockAxis::Width { cw } else { ch };
+    if mode == ExportMode::Native {
+        return mk(ExportMode::Native, (cw, ch), (cw, ch), (0, 0), None, false);
+    }
+    if c_lock > px {
+        return mk(ExportMode::Native, (cw, ch), (cw, ch), (0, 0), None, true);
+    }
+    match mode {
+        ExportMode::IntegerFit => {
+            let f = (px / c_lock).max(1);
+            let (iw, ih) = (cw * f, ch * f);
+            match lock {
+                LockAxis::Width => mk(mode, (px, ih), (iw, ih), ((px - iw) / 2, 0), Some(f), false),
+                LockAxis::Height => mk(mode, (iw, px), (iw, ih), (0, (px - ih) / 2), Some(f), false),
+            }
+        }
+        _ => {
+            let s = px as f64 / c_lock as f64;
+            let other = |c: u32| ((c as f64 * s).round() as u32).max(1);
+            match lock {
+                LockAxis::Width => mk(ExportMode::FillExactly, (px, other(ch)), (px, other(ch)), (0, 0), None, false),
+                LockAxis::Height => mk(ExportMode::FillExactly, (other(cw), px), (other(cw), px), (0, 0), None, false),
+            }
+        }
+    }
+}
+
+/// The plan for a crop under the given export options (fixed canvas or free ratio).
+pub fn plan_for(crop_w: u32, crop_h: u32, o: &ExportOptions) -> ExportPlan {
+    match o.ratio {
+        RatioMode::Fixed => plan(crop_w, crop_h, o.mode, o.out_w, o.out_h),
+        RatioMode::Free => plan_free(crop_w, crop_h, o.mode, o.lock, o.lock_px),
     }
 }
 
@@ -99,9 +147,14 @@ pub fn source_index(d: u32, dst_len: u32, src_len: u32) -> u32 {
 
 /// File name suffix: "" for native, `_x4_1920x1080` for integer fit, `_fill4.27_1920x1080` for fill exactly.
 pub fn file_suffix(p: &ExportPlan) -> String {
+    let free = match p.lock {
+        Some((LockAxis::Width, px)) if p.ratio == RatioMode::Free => format!("_free-w{px}"),
+        Some((LockAxis::Height, px)) if p.ratio == RatioMode::Free => format!("_free-h{px}"),
+        _ => String::new(),
+    };
     match (p.mode, p.factor) {
-        (ExportMode::IntegerFit, Some(f)) => format!("_x{f}_{}x{}", p.out_w, p.out_h),
-        (ExportMode::FillExactly, _) => format!("_fill{:.2}_{}x{}", p.scale(), p.out_w, p.out_h),
+        (ExportMode::IntegerFit, Some(f)) => format!("{free}_x{f}_{}x{}", p.out_w, p.out_h),
+        (ExportMode::FillExactly, _) => format!("{free}_fill{:.2}_{}x{}", p.scale(), p.out_w, p.out_h),
         _ => String::new(),
     }
 }
@@ -110,6 +163,13 @@ pub fn file_suffix(p: &ExportPlan) -> String {
 pub fn describe(p: &ExportPlan) -> String {
     if p.native_fallback {
         return format!("crop larger than output size: exported at native size {}x{}", p.crop_w, p.crop_h);
+    }
+    if let (RatioMode::Free, Some((axis, px))) = (p.ratio, p.lock) {
+        let side = if axis == LockAxis::Width { "width" } else { "height" };
+        return match p.factor {
+            Some(f) => format!("free ratio, {side} {px}px: {}x{} output, crop x{f}, padded only along the {side}", p.out_w, p.out_h),
+            None => format!("free ratio, {side} {px}px: {}x{} output, scaled x{:.2} with uneven pixel blocks", p.out_w, p.out_h, p.scale()),
+        };
     }
     match (p.mode, p.factor) {
         (ExportMode::Native, _) => format!("native size {}x{}", p.crop_w, p.crop_h),
@@ -137,6 +197,11 @@ pub fn png_metadata(p: &ExportPlan, border: Rgba, source: &[(&str, String)]) -> 
     push("Scale", scale);
     push("ScaleMode", mode.to_string());
     push("Resampling", resampling.to_string());
+    push("RatioMode", match (p.ratio, p.lock) {
+        (RatioMode::Free, Some((LockAxis::Width, px))) => format!("free (width locked to {px})"),
+        (RatioMode::Free, Some((LockAxis::Height, px))) => format!("free (height locked to {px})"),
+        _ => "fixed".to_string(),
+    });
     push("OutputSize", format!("{}x{}", p.out_w, p.out_h));
     push("NativeCropSize", format!("{}x{}", p.crop_w, p.crop_h));
     push("CanvasOffset", format!("{},{}", p.img_x, p.img_y));
@@ -169,7 +234,7 @@ pub fn encode_png_with_meta(img: &image::RgbaImage, meta: &[(String, String)]) -
 
 /// Render + encode one screenshot for export. Returns (bytes, file-name suffix, plan).
 pub fn export_bytes(base: &image::RgbaImage, shot: &crate::shots::Shot, opts: &ExportOptions) -> Result<(Vec<u8>, String, ExportPlan), String> {
-    let p = plan(base.width(), base.height(), opts.mode, opts.out_w, opts.out_h);
+    let p = plan_for(base.width(), base.height(), opts);
     let img = crate::render::render_export(base, &shot.annotations, &p, opts.border);
     let suffix = file_suffix(&p);
     let bytes = if opts.jpeg {

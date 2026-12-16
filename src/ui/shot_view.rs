@@ -19,7 +19,7 @@ pub fn paint_shot(ui: &mut egui::Ui, st: &mut AppState, idx: usize, tex: &egui::
 /// Right half of "video + last screenshot".
 pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, Color32::from_gray(40)), egui::StrokeKind::Inside);
-    let Some(idx) = st.shots.len().checked_sub(1) else {
+    let Some(idx) = st.selected.filter(|&i| i < st.shots.len()).or(st.shots.len().checked_sub(1)) else {
         super::focus::centered_text(ui, rect, "No screenshots yet", "Press S and drag a rectangle over the frame");
         return;
     };

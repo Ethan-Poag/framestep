@@ -28,11 +28,12 @@ fn rig(tag: &str) -> Rig {
     let ctx = egui::Context::default();
     let mut app = FrameStepApp::new_for_test(&ctx, Some(video), Some(5));
     let t0 = Instant::now();
-    while !app.st.player.as_ref().unwrap().ready() {
+    while !(app.st.player.as_ref().unwrap().ready() && app.st.player.as_ref().unwrap().shown.is_some()) {
         app.st.player.as_mut().unwrap().tick();
         assert!(t0.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(2));
     }
+    app.st.welcome_open = false; // the first-run guide would otherwise take the Esc key first
     let mut r = Rig { ctx, app, t: 1.0, dir };
     r.frame(vec![]); // settle
     r
@@ -145,4 +146,48 @@ fn f11_works_after_leaving_with_the_overlay_button_path_and_double_click_path() 
     // F11 afterwards enters again
     let c = r.press(Key::F11, false);
     assert!(has(&c, true) && r.app.st.fullscreen);
+}
+
+#[test]
+fn typing_in_a_text_field_does_not_flip_screenshots_or_step_frames() {
+    use framestep::app::FocusMode;
+    use framestep::shots::CropRect;
+    let mut r = rig("text");
+    r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 40, h: 30 }, 0.0).unwrap();
+    r.app.st.capture_crop(CropRect { x: 5, y: 5, w: 40, h: 30 }, 0.0).unwrap();
+    r.app.st.set_focus_mode(FocusMode::ScreenshotOnly);
+    r.app.st.select_shot(0);
+    // open the flag label editor: its text box takes keyboard focus
+    let id = r.app.st.add_flag_here("").unwrap();
+    r.app.st.flag_editing = Some(id);
+    r.app.st.flag_edit_focus = true;
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    assert!(r.ctx.egui_wants_keyboard_input(), "the label field has focus");
+    let frame_before = r.app.st.player.as_ref().unwrap().cur;
+    r.press(Key::ArrowRight, false);
+    r.press(Key::ArrowLeft, false);
+    r.press(Key::ArrowDown, false);
+    assert_eq!(r.app.st.selected, Some(0), "arrows move the text cursor, not the screenshot selection");
+    assert_eq!(r.app.st.player.as_ref().unwrap().cur, frame_before, "nor the video frame");
+}
+
+#[test]
+fn question_mark_key_opens_the_help_even_with_shift() {
+    let mut r = rig("help");
+    assert!(!r.app.st.welcome_open);
+    let tap = |r: &mut Rig, shift: bool| {
+        let m = Modifiers { shift, ..Modifiers::NONE };
+        r.frame(vec![Event::Key { key: Key::Questionmark, physical_key: Some(Key::Questionmark), pressed: true, repeat: false, modifiers: m }]);
+        r.frame(vec![Event::Key { key: Key::Questionmark, physical_key: Some(Key::Questionmark), pressed: false, repeat: false, modifiers: m }]);
+    };
+    tap(&mut r, true);
+    assert!(r.app.st.welcome_open, "Shift+/ typed as ? opens the guide");
+    r.press(Key::Escape, false);
+    assert!(!r.app.st.welcome_open, "Esc closes it");
+    tap(&mut r, false);
+    assert!(r.app.st.welcome_open, "also when the layout reports ? without Shift");
+    tap(&mut r, true);
+    assert!(!r.app.st.welcome_open, "the same key toggles it closed");
 }

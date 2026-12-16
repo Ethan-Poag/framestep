@@ -27,6 +27,7 @@ fn temp_copy(name: &str, tag: &str) -> PathBuf {
 fn open_app(video: &Path, frame: usize) -> FrameStepApp {
     let ctx = egui::Context::default();
     let mut app = FrameStepApp::new_for_test(&ctx, Some(video.to_path_buf()), Some(frame));
+    app.st.settings.after_capture = framestep::settings::AfterCapture::OpenScreenshot; // these tests exercise the screenshot view
     let t0 = Instant::now();
     loop {
         let p = app.st.player.as_mut().unwrap();

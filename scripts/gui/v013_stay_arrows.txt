@@ -1,0 +1,25 @@
+# v0.1.3: capture stays on the video view (toast), arrow keys follow the focused pane.
+sleep 7
+focus
+click 700 300
+key s
+sleep 0.5
+drag 400 200 600 320
+sleep 0.6
+shot $OUT_stay_toast.png
+key s
+sleep 0.5
+drag 640 300 800 420
+sleep 1
+click 561 65          # Screenshot view: arrows now flip screenshots
+sleep 0.7
+shot $OUT_shots_focus_2of2.png
+key Left
+sleep 0.7
+shot $OUT_shots_focus_1of2_after_left.png
+click 330 65          # Video view: arrows step frames again
+sleep 0.5
+key Right
+key Right
+sleep 0.7
+shot $OUT_video_focus_stepped.png

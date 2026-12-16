@@ -1,0 +1,13 @@
+# v0.1.3: first-launch welcome dialog (needs a config dir whose settings.json has show_welcome true)
+sleep 7
+focus
+shot $OUT_guide_top.png
+scroll 680 450 -8
+shot $OUT_guide_scrolled.png
+scroll 680 450 -12
+shot $OUT_guide_end.png
+click 546 186
+sleep 0.5
+shot $OUT_hotkeys_top.png
+scroll 680 450 -8
+shot $OUT_hotkeys_scrolled.png

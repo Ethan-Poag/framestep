@@ -71,6 +71,29 @@ impl Default for StampSettings {
     }
 }
 
+/// Fixed output size, or a free shape with one side locked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RatioMode {
+    #[default]
+    Fixed,
+    Free,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LockAxis {
+    Width,
+    #[default]
+    Height,
+}
+
+/// What happens to the focus window after a screenshot is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AfterCapture {
+    #[default]
+    Stay,
+    OpenScreenshot,
+}
+
 /// How annotated exports are scaled. Image pixels are only ever *replicated* (nearest neighbour), never interpolated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ExportMode {
@@ -123,7 +146,12 @@ pub struct ExportSettings {
     /// Export folder; `None` = `<video folder>/.framestep/exports`. A relative path is relative to the video folder.
     pub folder: Option<String>,
     pub mode: ExportMode,
+    /// Fixed W x H output (presets) or free shape with one locked side.
+    pub ratio: RatioMode,
     pub preset: OutputPreset,
+    /// Free ratio: which side is locked and its length in pixels.
+    pub free_lock: LockAxis,
+    pub free_px: u32,
     pub custom_w: u32,
     pub custom_h: u32,
     /// Colour of the border around the scaled crop on the output canvas.
@@ -132,7 +160,7 @@ pub struct ExportSettings {
 
 impl Default for ExportSettings {
     fn default() -> Self {
-        Self { jpeg: false, jpeg_quality: 92, folder: None, mode: ExportMode::IntegerFit, preset: OutputPreset::Hd1080, custom_w: 1920, custom_h: 1080, border: [24, 24, 24, 255] }
+        Self { jpeg: false, jpeg_quality: 92, folder: None, mode: ExportMode::IntegerFit, ratio: RatioMode::Fixed, free_lock: LockAxis::Height, free_px: 1080, preset: OutputPreset::Hd1080, custom_w: 1920, custom_h: 1080, border: [24, 24, 24, 255] }
     }
 }
 
@@ -176,6 +204,10 @@ pub struct Settings {
     /// Sample screenshots (and the video frame) with nearest-neighbour filtering when they are
     /// magnified past 100%, so on-screen pixels stay crisp squares instead of being interpolated.
     pub nearest_when_zoomed: bool,
+    /// Show the welcome / how-to dialog when FrameStep starts (the dialog has a "Don't show this again" box).
+    pub show_welcome: bool,
+    /// After taking a screenshot: stay on the current view (default) or open the screenshot.
+    pub after_capture: AfterCapture,
     /// Seconds before the screenshot view returns to the tile grid after a capture (0 = never).
     pub auto_return_secs: f64,
     pub last_folder: Option<String>,
@@ -195,6 +227,8 @@ impl Default for Settings {
             ui_scale: 1.0,
             audio_default: true,
             nearest_when_zoomed: true,
+            show_welcome: true,
+            after_capture: AfterCapture::Stay,
             auto_return_secs: 20.0,
             last_folder: None,
             stamp: StampSettings::default(),
@@ -301,6 +335,7 @@ impl Settings {
         self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.5, 3.0) } else { 1.0 };
         self.auto_return_secs = if self.auto_return_secs.is_finite() { self.auto_return_secs.clamp(0.0, 3600.0) } else { 20.0 };
         self.export.jpeg_quality = self.export.jpeg_quality.clamp(1, 100);
+        self.export.free_px = self.export.free_px.clamp(16, 16384);
         self.export.custom_w = self.export.custom_w.clamp(16, 16384);
         self.export.custom_h = self.export.custom_h.clamp(16, 16384);
         self.annotation.width = self.annotation.width.clamp(crate::annotations::SIZE_MIN, crate::annotations::SIZE_MAX);

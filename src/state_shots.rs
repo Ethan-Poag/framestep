@@ -57,6 +57,9 @@ impl AppState {
         if matches!(self.focus_mode, FocusMode::ScreenshotOnly | FocusMode::TileGrid) {
             self.focus_mode = FocusMode::VideoAndShot;
         }
+        if self.focus_mode == FocusMode::VideoAndShot {
+            self.pane_focus = crate::app::PaneFocus::Video;
+        }
         self.capture = CaptureState::Armed;
     }
 
@@ -96,13 +99,23 @@ impl AppState {
         self.shots.push(ShotEntry { meta: shot, image: Some(Arc::new(pristine)), rev: 0 });
         let idx = self.shots.len() - 1;
         self.select_shot(idx);
-        self.focus_mode = FocusMode::ScreenshotOnly;
         self.capture = CaptureState::Idle;
-        let secs = self.settings.auto_return_secs;
-        if secs > 0.0 {
-            self.auto_return.start(now, secs);
-        } else {
-            self.auto_return.cancel();
+        let (sec, fis) = (self.shots[idx].meta.second, self.shots[idx].meta.frame_in_second);
+        match self.settings.after_capture {
+            crate::settings::AfterCapture::OpenScreenshot => {
+                // old behaviour: show the new screenshot, return to the tiles after the timer
+                self.focus_mode = FocusMode::ScreenshotOnly;
+                let secs = self.settings.auto_return_secs;
+                if secs > 0.0 {
+                    self.auto_return.start(now, secs);
+                } else {
+                    self.auto_return.cancel();
+                }
+            }
+            crate::settings::AfterCapture::Stay => {
+                // stay where the user is (video view, full screen, ...): only a small confirmation
+                self.toast(format!("Saved shot {} frame{}", crate::media::timebase::format_stamp_time(sec), fis));
+            }
         }
         Ok(idx)
     }
@@ -176,7 +189,7 @@ impl AppState {
     pub fn export_plan(&self, idx: usize) -> crate::export::ExportPlan {
         let o = crate::export::ExportOptions::from_settings(&self.settings.export);
         let c = self.shots[idx].meta.crop;
-        crate::export::plan(c.w, c.h, o.mode, o.out_w, o.out_h)
+        crate::export::plan_for(c.w, c.h, &o)
     }
 
     /// Export one screenshot flattened (annotations + stamp burned in, scaled per the export settings) to

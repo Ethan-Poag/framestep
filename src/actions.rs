@@ -20,18 +20,67 @@ impl AppState {
 
     pub fn set_focus_mode(&mut self, m: FocusMode) {
         self.focus_mode = m;
+        self.pane_focus = crate::app::PaneFocus::Video;
         self.auto_return.cancel();
         self.cancel_capture();
     }
 
     /// A key press: look it up in the (user-configurable) hotkey map and run the action.
     pub fn dispatch_key(&mut self, key: egui::Key, ctrl: bool, shift: bool, alt: bool) -> Option<Action> {
-        let a = self.settings.hotkeys.action_for(key, ctrl, shift, alt)?;
+        let a = self.settings.hotkeys.action_for_lenient(key, ctrl, shift, alt)?;
         self.run_action(a);
         Some(a)
     }
 
+    /// Which pane the arrow keys control right now: the video, or the screenshots (editor / tile grid / the
+    /// screenshot half of "video + last screenshot"). Full screen is always the video.
+    pub fn effective_pane_focus(&self) -> crate::app::PaneFocus {
+        use crate::app::PaneFocus::*;
+        if self.fullscreen {
+            return Video;
+        }
+        match self.focus_mode {
+            FocusMode::VideoOnly => Video,
+            FocusMode::ScreenshotOnly | FocusMode::TileGrid => Shots,
+            FocusMode::VideoAndShot => self.pane_focus,
+        }
+    }
+
+    fn shots_focused(&self) -> bool {
+        self.effective_pane_focus() == crate::app::PaneFocus::Shots && !self.shots.is_empty()
+    }
+
+    /// Go to the previous/next screenshot (clamped). Returns true if the selection changed.
+    pub fn flip_shot(&mut self, delta: isize) -> bool {
+        if self.shots.is_empty() {
+            return false;
+        }
+        let cur = self.selected.filter(|&i| i < self.shots.len()).unwrap_or(self.shots.len() - 1);
+        let new = (cur as isize + delta).clamp(0, self.shots.len() as isize - 1) as usize;
+        self.select_shot(new);
+        self.auto_return.cancel();
+        new != cur
+    }
+
     pub fn run_action(&mut self, a: Action) {
+        // Arrow-style actions follow the focused pane: screenshots focus -> flip screenshots, video focus -> frames.
+        // (Arrows do not nudge annotations, so a selected annotation does not change this.)
+        let shot_delta = match a {
+            Action::StepBack | Action::PrevShot => Some(-1),
+            Action::StepForward | Action::NextShot => Some(1),
+            Action::StepBack10 => Some(-10),
+            Action::StepForward10 => Some(10),
+            _ => None,
+        };
+        if let Some(d) = shot_delta {
+            if self.shots_focused() {
+                self.flip_shot(d);
+                return;
+            }
+            if matches!(a, Action::PrevShot | Action::NextShot) {
+                return; // Up/Down only mean something for screenshots
+            }
+        }
         let ready = self.player.as_ref().map(|p| p.ready()).unwrap_or(false);
         match a {
             Action::PlayPause | Action::StepBack | Action::StepForward | Action::StepBack10 | Action::StepForward10 | Action::FirstFrame | Action::LastFrame | Action::SpeedDown | Action::SpeedUp | Action::ToggleAudio if !ready => {}
@@ -71,6 +120,8 @@ impl AppState {
                     self.cancel_capture();
                 } else if self.fullscreen {
                     self.exit_fullscreen();
+                } else if self.welcome_open {
+                    self.welcome_open = false;
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else {
@@ -125,6 +176,11 @@ impl AppState {
                 self.settings_open = !self.settings_open;
             }
             Action::ToggleFullscreen => self.toggle_fullscreen(),
+            Action::ShowHelp => {
+                self.exit_fullscreen();
+                self.welcome_open = !self.welcome_open;
+            }
+            Action::PrevShot | Action::NextShot => {}
             Action::ResetZoom => self.reset_zoom(),
         }
     }

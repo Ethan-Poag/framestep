@@ -36,18 +36,34 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     ui.painter().rect_filled(rect, 0.0, Color32::from_gray(12));
     st.video_rect = None;
 
+    // which pane do the arrow keys control? a click in the video half / the screenshot half decides
+    let mid = rect.center().x;
+    let (l, r) = (Rect::from_min_max(rect.min, egui::pos2(mid - 2.0, rect.max.y)), Rect::from_min_max(egui::pos2(mid + 2.0, rect.min.y), rect.max));
+    if st.focus_mode == FocusMode::VideoAndShot && ui.input(|i| i.pointer.primary_pressed()) {
+        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+            if l.contains(p) {
+                st.pane_focus = crate::app::PaneFocus::Video;
+            } else if r.contains(p) {
+                st.pane_focus = crate::app::PaneFocus::Shots;
+            }
+        }
+    }
     match st.focus_mode {
         FocusMode::VideoOnly => video_pane(ui, rect, st, ViewSlot::Windowed),
         FocusMode::VideoAndShot => {
-            let mid = rect.center().x;
-            let l = Rect::from_min_max(rect.min, egui::pos2(mid - 2.0, rect.max.y));
-            let r = Rect::from_min_max(egui::pos2(mid + 2.0, rect.min.y), rect.max);
             video_pane(ui, l, st, ViewSlot::Windowed);
             super::shot_view::last_shot_pane(ui, r, st);
         }
         FocusMode::ScreenshotOnly => super::shot_view::show(ui, rect, st),
         FocusMode::TileGrid => super::tiles::show(ui, rect, st),
     }
+    // visible focus: an accent border around the pane the arrow keys control
+    let active = match (st.focus_mode, st.effective_pane_focus()) {
+        (FocusMode::VideoAndShot, crate::app::PaneFocus::Video) => l,
+        (FocusMode::VideoAndShot, _) => r,
+        _ => rect,
+    };
+    ui.painter().rect_stroke(active.shrink(1.0), 0.0, egui::Stroke::new(2.0, Color32::from_rgb(60, 140, 220)), egui::StrokeKind::Inside);
     draw_toast(ui, rect, st, 28.0);
 }
 
@@ -143,7 +159,7 @@ pub fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, slot: ViewSl
     painter.text(
         egui::pos2(rect.center().x, rect.top() + 14.0),
         egui::Align2::CENTER_CENTER,
-        "Drag a rectangle over the frame to capture it  (Esc to cancel)",
+        "Drag a rectangle over the frame to capture it  (Esc to cancel; hold Shift to snap to the export shape)",
         egui::FontId::proportional(14.0),
         Color32::from_rgb(255, 220, 90),
     );
@@ -152,6 +168,14 @@ pub fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, slot: ViewSl
         let start = ui.input(|i| i.pointer.press_origin());
         let end = ui.input(|i| i.pointer.latest_pos());
         if let (Some(a), Some(b)) = (start, end) {
+            // Shift: snap the rectangle to the export's fixed aspect ratio (fixed-ratio, scaled modes only)
+            let e = &st.settings.export;
+            let b = if ui.input(|i| i.modifiers.shift) && e.ratio == crate::settings::RatioMode::Fixed && e.mode != crate::settings::ExportMode::Native {
+                let (w, h) = e.output_size();
+                crate::shots::snap_to_aspect(a, b, w as f32 / h as f32)
+            } else {
+                b
+            };
             st.capture_drag = Some((a, b));
         }
     }

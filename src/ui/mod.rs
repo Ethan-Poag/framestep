@@ -9,6 +9,7 @@ pub mod shot_view;
 pub mod tiles;
 pub mod tile_layout;
 pub mod timeline;
+pub mod welcome;
 pub mod tools;
 
 use crate::app::AppState;

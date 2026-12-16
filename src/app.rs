@@ -39,10 +39,26 @@ impl FocusMode {
     }
 }
 
+/// Which pane the arrow keys control.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PaneFocus {
+    #[default]
+    Video,
+    Shots,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum WelcomeTab {
+    #[default]
+    Guide,
+    Shortcuts,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SettingsTab {
     #[default]
     General,
+    Welcome,
     Hotkeys,
     Stamp,
     Export,
@@ -109,6 +125,10 @@ pub struct AppState {
     pub fullscreen: bool,
     /// Time of the last mouse activity in full screen (the overlay hides ~2 s after it).
     pub fs_last_activity: f64,
+    /// Which pane the arrow keys control when both the video and the screenshots are visible.
+    pub pane_focus: PaneFocus,
+    pub welcome_open: bool,
+    pub welcome_tab: WelcomeTab,
     /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
     pub space_pending: Option<bool>,
 }
@@ -303,9 +323,13 @@ impl FrameStepApp {
             fs_view: Default::default(),
             fullscreen: false,
             fs_last_activity: 0.0,
+            pane_focus: PaneFocus::Video,
+            welcome_open: false,
+            welcome_tab: WelcomeTab::Guide,
             space_pending: None,
         };
         st.sync_editor_from_settings();
+        st.welcome_open = st.settings.show_welcome;
         if let Some(v) = video {
             st.open_video(crate::clean_canonical(&v));
             if let Some(p) = st.player.as_mut() {
@@ -480,6 +504,12 @@ impl FrameStepApp {
                     }
                 });
                 ui.menu_button("Help", |ui| {
+                    let tip = self.st.tip("How to use FrameStep (welcome guide)…", Action::ShowHelp);
+                    if ui.button(tip).clicked() {
+                        self.st.welcome_open = true;
+                        self.st.welcome_tab = WelcomeTab::Guide;
+                        ui.close();
+                    }
                     if ui.button("Keyboard shortcuts…").clicked() {
                         self.st.settings_open = true;
                         self.st.settings_tab = SettingsTab::Hotkeys;
@@ -500,5 +530,6 @@ impl FrameStepApp {
             DockArea::new(&mut self.dock).style(style).show_inside(ui, &mut Viewer { st: &mut self.st });
         });
         crate::ui::settings_window::show(&ctx, &mut self.st);
+        crate::ui::welcome::show(&ctx, &mut self.st);
     }
 }

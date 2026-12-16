@@ -45,6 +45,19 @@ pub fn tile_dims(w: u32, h: u32) -> (u32, u32) {
     if s < 1.0 { (((w as f32 * s) as u32).max(1), ((h as f32 * s) as u32).max(1)) } else { (w, h) }
 }
 
+/// Move the drag end point `end` so the rectangle from `start` has aspect ratio `ratio` (width / height), keeping the
+/// drag direction and the larger of the two extents (so the rectangle only grows, never shrinks below what was dragged).
+pub fn snap_to_aspect(start: egui::Pos2, end: egui::Pos2, ratio: f32) -> egui::Pos2 {
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
+    let (w, h) = (dx.abs(), dy.abs());
+    if ratio <= 0.0 || (w == 0.0 && h == 0.0) {
+        return end;
+    }
+    let nw = w.max(h * ratio);
+    let nh = nw / ratio;
+    egui::pos2(start.x + nw * if dx < 0.0 { -1.0 } else { 1.0 }, start.y + nh * if dy < 0.0 { -1.0 } else { 1.0 })
+}
+
 /// Map a selection rectangle in screen coordinates to native frame pixels.
 /// `video_rect` is where the full frame (`frame_w x frame_h`) is drawn on screen. The selection
 /// is clamped to the frame (so dragging into the letterbox bars is fine); the result outwardly
@@ -203,6 +216,22 @@ mod tests {
 
     fn r(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
+    }
+
+    #[test]
+    fn snap_rectangle_to_the_output_aspect() {
+        let s = pos2(100.0, 100.0);
+        // wide drag: height follows
+        let e = snap_to_aspect(s, pos2(260.0, 120.0), 16.0 / 9.0);
+        assert!(((e.x - s.x) / (e.y - s.y) - 16.0 / 9.0).abs() < 1e-4 && e.x >= 260.0);
+        // tall drag: width grows
+        let e = snap_to_aspect(s, pos2(120.0, 280.0), 16.0 / 9.0);
+        assert!(((e.x - s.x) / (e.y - s.y) - 16.0 / 9.0).abs() < 1e-4 && e.y >= 280.0);
+        // up-left drag keeps its direction
+        let e = snap_to_aspect(s, pos2(20.0, 60.0), 2.0);
+        assert!(e.x < s.x && e.y < s.y && ((s.x - e.x) / (s.y - e.y) - 2.0).abs() < 1e-4);
+        // degenerate
+        assert_eq!(snap_to_aspect(s, s, 1.5), s);
     }
 
     #[test]

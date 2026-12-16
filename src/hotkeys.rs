@@ -32,10 +32,13 @@ pub enum Action {
     OpenSettings,
     ToggleFullscreen,
     ResetZoom,
+    ShowHelp,
+    PrevShot,
+    NextShot,
 }
 
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 29] = [
         Action::PlayPause,
         Action::StepBack,
         Action::StepForward,
@@ -62,6 +65,9 @@ impl Action {
         Action::OpenSettings,
         Action::ToggleFullscreen,
         Action::ResetZoom,
+        Action::ShowHelp,
+        Action::PrevShot,
+        Action::NextShot,
     ];
 
     pub fn label(self) -> &'static str {
@@ -92,8 +98,14 @@ impl Action {
             Action::OpenSettings => "Open settings",
             Action::ToggleFullscreen => "Full screen video on / off",
             Action::ResetZoom => "Reset zoom (fit to view)",
+            Action::ShowHelp => "Show the help / welcome guide",
+            Action::PrevShot => "Previous screenshot (when the screenshots have focus)",
+            Action::NextShot => "Next screenshot (when the screenshots have focus)",
         }
     }
+
+    /// Group names in display order.
+    pub const GROUPS: [&'static str; 5] = ["Playback", "Screenshots", "Flags", "Annotations", "Window"];
 
     pub fn group(self) -> &'static str {
         match self {
@@ -101,7 +113,8 @@ impl Action {
             Action::Capture | Action::Cancel | Action::ExportShot => "Screenshots",
             Action::AddFlag | Action::NextFlag | Action::PrevFlag => "Flags",
             Action::Undo | Action::Redo | Action::DeleteSelected => "Annotations",
-            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom => "Window",
+            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp => "Window",
+            Action::PrevShot | Action::NextShot => "Screenshots",
         }
     }
 
@@ -137,6 +150,9 @@ impl Action {
             Action::OpenSettings => kc(Comma),
             Action::ToggleFullscreen => k(F11),
             Action::ResetZoom => k(Num0),
+            Action::ShowHelp => k(Questionmark),
+            Action::PrevShot => k(ArrowUp),
+            Action::NextShot => k(ArrowDown),
         }
     }
 }
@@ -186,6 +202,9 @@ impl KeyBinding {
             Equals => "=",
             Plus => "+",
             Backtick => "`",
+            Questionmark => "?",
+            Exclamationmark => "!",
+            Pipe => "|",
             k => k.name(),
         };
         let mut s = String::new();
@@ -295,6 +314,19 @@ impl Hotkeys {
         *self = Hotkeys::default();
     }
 
+    /// Like `action_for`, but symbol keys that are typed with Shift on many keyboards (`?` ...) also match
+    /// when the binding was stored without Shift (and the other way round), so "?" works on any layout.
+    pub fn action_for_lenient(&self, key: egui::Key, ctrl: bool, shift: bool, alt: bool) -> Option<Action> {
+        use egui::Key::*;
+        self.action_for(key, ctrl, shift, alt).or_else(|| {
+            if matches!(key, Questionmark | Colon | Plus | Exclamationmark | Pipe | OpenCurlyBracket | CloseCurlyBracket) {
+                self.action_for(key, ctrl, !shift, alt)
+            } else {
+                None
+            }
+        })
+    }
+
     /// The action triggered by this key press (exact modifier match).
     pub fn action_for(&self, key: egui::Key, ctrl: bool, shift: bool, alt: bool) -> Option<Action> {
         self.map.iter().find(|(_, kb)| matches!(kb, Some(b) if b.matches(key, ctrl, shift, alt))).map(|(a, _)| *a)
@@ -368,7 +400,7 @@ mod tests {
             let b = hk.binding(a).unwrap_or_else(|| panic!("{a:?} has no default"));
             assert!(seen.insert(b), "duplicate default binding {b:?}");
         }
-        assert_eq!(Action::ALL.len(), 26);
+        assert_eq!(Action::ALL.len(), 29);
     }
 
     #[test]
