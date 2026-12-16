@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "framestep"
-version = "0.1.4"
+version = "0.1.5-dev.1"
 dependencies = [
  "ab_glyph",
  "cpal",

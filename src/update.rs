@@ -374,6 +374,28 @@ mod tests {
     }
 
     #[test]
+    fn dev_prerelease_builds_do_not_offer_the_older_release() {
+        // 0.1.5-dev.1 is newer than 0.1.4, so a dev build must never be told "0.1.4 is available"
+        assert!(!is_newer("0.1.4", "0.1.5-dev.1"));
+        assert!(!is_newer("v0.1.4", "0.1.5-dev.1"));
+        assert!(is_newer("0.1.5-dev.1", "0.1.4"), "semver: 0.1.5-dev.1 > 0.1.4");
+        assert!(is_newer("0.1.5", "0.1.5-dev.1"), "the final 0.1.5 is an update for the dev build");
+        assert!(!is_newer("0.1.5-dev.1", "0.1.5"));
+        assert!(is_newer("0.1.5-dev.2", "0.1.5-dev.1") && !is_newer("0.1.5-dev.1", "0.1.5-dev.2"));
+        assert!(!is_newer("0.1.5-dev.1", "0.1.5-dev.1"));
+        // the version this crate is built with parses and behaves accordingly
+        let cur = env!("CARGO_PKG_VERSION");
+        assert!(Version::parse(cur).is_some());
+        if cur.contains("-dev") {
+            assert!(!is_newer("0.1.4", cur));
+        }
+        // and the whole check path: a feed that only has 0.1.4 gives "up to date" for 0.1.5-dev.1
+        let feed = r#"{"tag_name":"v0.1.4","assets":[{"name":"FrameStep-Setup-v0.1.4.exe","browser_download_url":"u"}]}"#;
+        let info = parse_release(feed).unwrap();
+        assert!(!is_newer(&info.version, "0.1.5-dev.1"));
+    }
+
+    #[test]
     fn once_a_day_rule() {
         let day = CHECK_INTERVAL_SECS;
         assert!(check_due(1_000_000, 0, true), "never checked");

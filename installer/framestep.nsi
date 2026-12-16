@@ -7,6 +7,9 @@ Target amd64-unicode
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
+!ifndef VERSION_NUM
+  !define VERSION_NUM "${VERSION}.0"   ; numeric a.b.c.d for the version resource (pre-releases pass it explicitly)
+!endif
 !ifndef STAGE
   !error "define STAGE (folder with framestep.exe and the FFmpeg DLLs)"
 !endif
@@ -31,7 +34,7 @@ ShowInstDetails show
 ShowUninstDetails show
 BrandingText "FrameStep ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_NUM}"
 VIAddVersionKey "ProductName" "FrameStep"
 VIAddVersionKey "LegalCopyright" "FrameStep"
 VIAddVersionKey "FileDescription" "FrameStep installer"
