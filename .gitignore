@@ -1,0 +1,13 @@
+/target
+**/target/
+.wine/
+*.exe
+*.dll
+*.pdb
+*.log
+.env
+*.env
+secrets/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
