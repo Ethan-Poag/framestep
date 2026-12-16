@@ -126,7 +126,7 @@ fn whole_project_round_trip_flags_screenshots_annotations() {
     let idx = app.st.capture_crop(CropRect { x: 20, y: 10, w: 200, h: 120 }, 0.0).unwrap();
     app.st.editor.color = [0, 255, 0, 255];
     app.st.add_annotation(idx, Kind::Ellipse { a: [20.0, 20.0], b: [120.0, 90.0] });
-    app.st.add_annotation(idx, Kind::Text { pos: [10.0, 90.0], text: "dorsal fin".into(), size: 20.0, bg: None });
+    app.st.add_annotation(idx, Kind::Text { pos: [10.0, 90.0], text: "dorsal fin".into(), size: 0.1, bg: None });
     app.st.flush_dirty();
     // second video state in the same folder must not leak into this one
     let flags = app.st.flags.items.clone();

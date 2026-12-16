@@ -1,4 +1,5 @@
 use crate::app::{AppState, FolderTarget, SettingsTab};
+use crate::annotations::{SIZE_MAX, SIZE_MIN};
 use crate::hotkeys::{Action, KeyBinding};
 use crate::settings::{Corner, Settings, Theme};
 use egui::Color32;
@@ -207,15 +208,15 @@ fn stamp(ui: &mut egui::Ui, st: &mut AppState, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let mut auto = s.font_size <= 0.0;
             if ui.checkbox(&mut auto, "Automatic").changed() {
-                s.font_size = if auto { 0.0 } else { 24.0 };
+                s.font_size = if auto { 0.0 } else { 6.0 };
             }
             if !auto {
-                ui.add(egui::Slider::new(&mut s.font_size, 6.0..=120.0).suffix(" px"));
+                ui.add(egui::Slider::new(&mut s.font_size, SIZE_MIN..=SIZE_MAX)).on_hover_text("Relative to the screenshot size (same scale as the Text size slider)");
             }
         });
         ui.end_row();
         ui.label("Margin");
-        ui.add(egui::Slider::new(&mut s.margin, 0.0..=60.0).suffix(" px"));
+        ui.add(egui::Slider::new(&mut s.margin, 0.0..=10.0).suffix(" %")).on_hover_text("Percent of the screenshot's shorter side");
         ui.end_row();
         ui.label("Text colour");
         color_edit(ui, &mut s.color);
@@ -294,11 +295,11 @@ fn annotations(ui: &mut egui::Ui, st: &mut AppState) {
         ui.label("Default colour");
         color_edit(ui, &mut a.color);
         ui.end_row();
-        ui.label("Default stroke width");
-        ui.add(egui::Slider::new(&mut a.width, 1.0..=40.0).suffix(" px"));
+        ui.label("Default stroke size");
+        ui.add(egui::Slider::new(&mut a.width, SIZE_MIN..=SIZE_MAX)).on_hover_text("Relative to the screenshot size, 1-20");
         ui.end_row();
         ui.label("Default text size");
-        ui.add(egui::Slider::new(&mut a.text_size, 8.0..=160.0).suffix(" px"));
+        ui.add(egui::Slider::new(&mut a.text_size, SIZE_MIN..=SIZE_MAX)).on_hover_text("Relative to the screenshot size, 1-20");
         ui.end_row();
     });
     ui.add_space(6.0);

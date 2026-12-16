@@ -121,34 +121,36 @@ fn fill_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgba) {
     pm.fill_path(path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
 }
 
-fn draw_shape(pm: &mut Pixmap, a: &Annotation) {
+fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32) {
+    // stroke width: fraction of the shorter side -> pixels (never thinner than 1 px)
+    let width = (a.width * short).max(1.0);
     let line = |pm: &mut Pixmap, p: [f32; 2], q: [f32; 2]| {
         let mut pb = PathBuilder::new();
         pb.move_to(p[0], p[1]);
         pb.line_to(q[0], q[1]);
         if let Some(path) = pb.finish() {
-            stroke_path(pm, &path, a.color, a.width);
+            stroke_path(pm, &path, a.color, width);
         }
     };
     match &a.kind {
         Kind::Rect { a: p, b: q } => {
             let (x0, y0, x1, y1) = (p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1]));
             if let Some(r) = tiny_skia::Rect::from_ltrb(x0, y0, x1.max(x0 + 0.01), y1.max(y0 + 0.01)) {
-                stroke_path(pm, &PathBuilder::from_rect(r), a.color, a.width);
+                stroke_path(pm, &PathBuilder::from_rect(r), a.color, width);
             }
         }
         Kind::Ellipse { a: p, b: q } => {
             let (x0, y0, x1, y1) = (p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1]));
             if let Some(r) = tiny_skia::Rect::from_ltrb(x0, y0, x1.max(x0 + 0.01), y1.max(y0 + 0.01)) {
                 if let Some(path) = PathBuilder::from_oval(r) {
-                    stroke_path(pm, &path, a.color, a.width);
+                    stroke_path(pm, &path, a.color, width);
                 }
             }
         }
         Kind::Line { from, to } => line(pm, *from, *to),
         Kind::Arrow { from, to } => {
             line(pm, *from, *to);
-            let [w1, w2] = arrow_head(*from, *to, a.width);
+            let [w1, w2] = arrow_head(*from, *to, width);
             let mut pb = PathBuilder::new();
             pb.move_to(to[0], to[1]);
             pb.line_to(w1[0], w1[1]);
@@ -156,14 +158,14 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation) {
             pb.close();
             if let Some(path) = pb.finish() {
                 fill_path(pm, &path, a.color);
-                stroke_path(pm, &path, a.color, a.width * 0.5);
+                stroke_path(pm, &path, a.color, width * 0.5);
             }
         }
         Kind::Freehand { points } => match points.len() {
             0 => {}
             1 => {
                 let mut pb = PathBuilder::new();
-                pb.push_circle(points[0][0], points[0][1], (a.width * 0.5).max(0.5));
+                pb.push_circle(points[0][0], points[0][1], (width * 0.5).max(0.5));
                 if let Some(path) = pb.finish() {
                     fill_path(pm, &path, a.color);
                 }
@@ -175,7 +177,7 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation) {
                     pb.line_to(p[0], p[1]);
                 }
                 if let Some(path) = pb.finish() {
-                    stroke_path(pm, &path, a.color, a.width);
+                    stroke_path(pm, &path, a.color, width);
                 }
             }
         },
@@ -197,10 +199,12 @@ pub fn render(base: &RgbaImage, anns: &[Annotation]) -> RgbaImage {
         let m = |c: u8| ((c as u32 * a + 127) / 255) as u8;
         pm.pixels_mut()[i] = PremultipliedColorU8::from_rgba(m(p.0[0]), m(p.0[1]), m(p.0[2]), a as u8).unwrap();
     }
+    let short = w.min(h).max(1) as f32;
     for a in anns.iter().filter(|a| a.visible) {
         match &a.kind {
-            Kind::Text { pos, text, size, bg } => draw_text(&mut pm, *pos, text, *size, a.color, *bg),
-            _ => draw_shape(&mut pm, a),
+            // font size: fraction of the shorter side -> pixels
+            Kind::Text { pos, text, size, bg } => draw_text(&mut pm, *pos, text, (*size * short).max(4.0), a.color, *bg),
+            _ => draw_shape(&mut pm, a, short),
         }
     }
     let mut out = RgbaImage::new(w, h);
@@ -229,6 +233,16 @@ mod tests {
     use super::*;
     use crate::annotations::Annotation;
 
+    /// Build an annotation from PIXEL sizes on `base` (converted to the crop-relative format).
+    fn ann_px(id: u32, kind: Kind, color: Rgba, width_px: f32, base: &RgbaImage) -> Annotation {
+        let short = base.width().min(base.height()) as f32;
+        let kind = match kind {
+            Kind::Text { pos, text, size, bg } => Kind::Text { pos, text, size: size / short, bg },
+            k => k,
+        };
+        Annotation::new(id, kind, color, width_px / short)
+    }
+
     fn blank(w: u32, h: u32) -> RgbaImage {
         RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]))
     }
@@ -255,10 +269,10 @@ mod tests {
     fn pixels_outside_annotations_are_bit_exact_even_for_noise() {
         let base = noise(97, 61);
         // no visible annotation: identical
-        let hidden = Annotation { visible: false, ..Annotation::new(1, Kind::Line { from: [0.0, 0.0], to: [50.0, 50.0] }, RED, 5.0) };
+        let hidden = Annotation { visible: false, ..ann_px(1, Kind::Line { from: [0.0, 0.0], to: [50.0, 50.0] }, RED, 5.0, &base) };
         assert_eq!(render(&base, &[hidden]), base);
         // a small annotation in one corner: every pixel far from it must equal the input exactly
-        let a = Annotation::new(2, Kind::Rect { a: [2.0, 2.0], b: [20.0, 15.0] }, RED, 3.0);
+        let a = ann_px(2, Kind::Rect { a: [2.0, 2.0], b: [20.0, 15.0] }, RED, 3.0, &base);
         let out = render(&base, &[a]);
         assert_eq!(out.dimensions(), base.dimensions());
         for y in 0..61 {
@@ -280,7 +294,7 @@ mod tests {
     #[test]
     fn rectangle_outline_is_drawn_and_inside_is_not() {
         let base = blank(100, 80);
-        let a = Annotation::new(1, Kind::Rect { a: [20.0, 10.0], b: [80.0, 60.0] }, RED, 4.0);
+        let a = ann_px(1, Kind::Rect { a: [20.0, 10.0], b: [80.0, 60.0] }, RED, 4.0, &base);
         let out = render(&base, &[a]);
         assert_eq!(px(&out, 20, 30), RED); // left edge (centre of stroke)
         assert_eq!(px(&out, 50, 10), RED); // top edge
@@ -293,7 +307,7 @@ mod tests {
     #[test]
     fn ellipse_touches_axis_extremes_not_corners() {
         let base = blank(100, 100);
-        let a = Annotation::new(1, Kind::Ellipse { a: [10.0, 20.0], b: [90.0, 80.0] }, RED, 4.0);
+        let a = ann_px(1, Kind::Ellipse { a: [10.0, 20.0], b: [90.0, 80.0] }, RED, 4.0, &base);
         let out = render(&base, &[a]);
         assert_eq!(px(&out, 10, 50), RED);
         assert_eq!(px(&out, 90, 50), RED);
@@ -306,11 +320,11 @@ mod tests {
     #[test]
     fn line_and_arrow_head() {
         let base = blank(120, 60);
-        let l = Annotation::new(1, Kind::Line { from: [10.0, 30.0], to: [60.0, 30.0] }, [0, 255, 0, 255], 4.0);
+        let l = ann_px(1, Kind::Line { from: [10.0, 30.0], to: [60.0, 30.0] }, [0, 255, 0, 255], 4.0, &base);
         let out = render(&base, &[l]);
         assert_eq!(px(&out, 35, 30), [0, 255, 0, 255]);
         assert_eq!(px(&out, 35, 40), [10, 20, 30, 255]);
-        let ar = Annotation::new(2, Kind::Arrow { from: [10.0, 30.0], to: [100.0, 30.0] }, RED, 4.0);
+        let ar = ann_px(2, Kind::Arrow { from: [10.0, 30.0], to: [100.0, 30.0] }, RED, 4.0, &base);
         let out = render(&base, &[ar]);
         assert_eq!(px(&out, 50, 30), RED); // shaft
         assert_eq!(px(&out, 95, 30), RED); // inside the head
@@ -322,7 +336,7 @@ mod tests {
     #[test]
     fn freehand_follows_points() {
         let base = blank(60, 60);
-        let f = Annotation::new(1, Kind::Freehand { points: vec![[5.0, 5.0], [30.0, 30.0], [55.0, 5.0]] }, RED, 3.0);
+        let f = ann_px(1, Kind::Freehand { points: vec![[5.0, 5.0], [30.0, 30.0], [55.0, 5.0]] }, RED, 3.0, &base);
         let out = render(&base, &[f]);
         assert_eq!(px(&out, 30, 30), RED);
         assert_eq!(px(&out, 17, 17), RED);
@@ -333,7 +347,7 @@ mod tests {
     #[test]
     fn translucent_colour_blends() {
         let base = blank(40, 40);
-        let a = Annotation::new(1, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, [255, 255, 255, 128], 6.0);
+        let a = ann_px(1, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, [255, 255, 255, 128], 6.0, &base);
         let out = render(&base, &[a]);
         let p = px(&out, 20, 20);
         assert!(p[0] > 120 && p[0] < 140 && p[3] == 255, "{p:?}");
@@ -342,13 +356,13 @@ mod tests {
     #[test]
     fn text_and_stamp_appear_where_expected() {
         let base = blank(300, 80);
-        let stamp = Annotation::new_stamp(1, "clip  5m32s  frame25".into(), [6.0, 6.0], 20.0, [255, 255, 255, 255], Some([0, 0, 0, 255]));
+        let stamp = Annotation::new_stamp(1, "clip  5m32s  frame25".into(), [6.0, 6.0], 20.0 / 80.0, [255, 255, 255, 255], Some([0, 0, 0, 255]));
         let out = render(&base, &[stamp.clone()]);
         // background box is opaque black at its interior; image elsewhere untouched
         assert_eq!(px(&out, 8, 8), [0, 0, 0, 255]);
         assert_eq!(px(&out, 290, 70), [10, 20, 30, 255]);
         // some white-ish glyph pixels exist inside the stamp box
-        let [x0, y0, x1, y1] = stamp.bounds();
+        let [x0, y0, x1, y1] = stamp.bounds(80.0);
         let mut white = 0;
         for y in y0 as u32..y1 as u32 {
             for x in x0 as u32..(x1 as u32).min(299) {
@@ -367,7 +381,7 @@ mod tests {
     #[test]
     fn text_without_background_only_touches_glyph_pixels() {
         let base = blank(200, 60);
-        let t = Annotation::new(1, Kind::Text { pos: [10.0, 10.0], text: "ABC".into(), size: 30.0, bg: None }, [255, 255, 0, 255], 1.0);
+        let t = ann_px(1, Kind::Text { pos: [10.0, 10.0], text: "ABC".into(), size: 30.0, bg: None }, [255, 255, 0, 255], 1.0, &base);
         let out = render(&base, &[t]);
         let changed = out.pixels().zip(base.pixels()).filter(|(a, b)| a != b).count();
         assert!(changed > 80 && changed < 1800, "changed {changed}");
@@ -377,8 +391,8 @@ mod tests {
     #[test]
     fn later_annotations_draw_on_top() {
         let base = blank(40, 40);
-        let a = Annotation::new(1, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, RED, 8.0);
-        let b = Annotation::new(2, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, [0, 0, 255, 255], 8.0);
+        let a = ann_px(1, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, RED, 8.0, &base);
+        let b = ann_px(2, Kind::Line { from: [0.0, 20.0], to: [40.0, 20.0] }, [0, 0, 255, 255], 8.0, &base);
         assert_eq!(px(&render(&base, &[a.clone(), b.clone()]), 20, 20), [0, 0, 255, 255]);
         assert_eq!(px(&render(&base, &[b, a]), 20, 20), RED);
     }

@@ -301,3 +301,5 @@ file is kept as `settings.json.bad`. Saved ~0.6 s after a change and on exit.
 
 ## Threading additions
 Folder dialogs run on a helper thread; everything added in M2-M5 runs on the UI thread (rasterising a screenshot is milliseconds).
+
+**M5.3 note:** annotation `width` and text `size` in the shot JSON (version 2) are fractions of the crop's shorter side, not pixels; see docs/RELATIVE_SIZES.md.

@@ -1,0 +1,22 @@
+# Same drags on a small crop (480x270 video) and a large crop (1080p video): annotations must look equally thick relative to the picture.
+sleep 6
+focus
+click 700 300
+key s
+sleep 1
+drag 400 200 700 400
+sleep 1.5
+click 1100 500
+click 1232 151          # Ellipse
+drag 440 230 900 520
+click 1232 181          # Arrow
+drag 1000 570 800 420
+click 1232 121          # Rectangle
+drag 360 450 520 580
+click 1232 271          # Text
+click 700 170
+sleep 1
+key a ctrl
+type Whale
+sleep 1
+shot $OUT.png

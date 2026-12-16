@@ -90,6 +90,7 @@ impl Project {
             .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
             .filter_map(|e| std::fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice::<Shot>(&b).ok())
+            .map(|s| self.upgrade(s))
             .filter(|s| video.map(|v| s.video == v).unwrap_or(true))
             .collect();
         shots.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
@@ -109,6 +110,26 @@ impl Project {
     pub fn save_video_data(&self, data: &crate::flags::VideoData) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(data).map_err(io::Error::other)?;
         atomic_write(&self.video_json(&data.file), &json)
+    }
+
+    /// Bring an old-format shot up to date. The pristine PNG's size gives the crop's shorter side
+    /// (falling back to the recorded crop). The original JSON is kept once as `<id>.json.v1.bak`
+    /// and the new one is written atomically, so nothing is lost if anything goes wrong.
+    fn upgrade(&self, mut shot: Shot) -> Shot {
+        let (w, h) = image::image_dimensions(self.shot_png(&shot.id)).unwrap_or((shot.crop.w, shot.crop.h));
+        let original = std::fs::read(self.shot_json(&shot.id)).ok();
+        if shot.migrate(crate::annotations::short_side(w, h)) {
+            if let Some(orig) = original {
+                let bak = self.shot_json(&shot.id).with_extension("json.v1.bak");
+                if !bak.exists() {
+                    let _ = std::fs::write(bak, orig);
+                }
+            }
+            if let Err(e) = self.save_shot_meta(&shot) {
+                eprintln!("could not save migrated {}: {e}", shot.id);
+            }
+        }
+        shot
     }
 
     pub fn delete_shot(&self, id: &str) {

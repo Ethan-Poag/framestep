@@ -110,8 +110,8 @@ fn stamp_settings_drive_new_screenshots() {
     let mut app = app_at(&cfg, Some(&video), 100);
     app.st.settings.stamp.template = "{filename} >> {time} #{frame}".into();
     app.st.settings.stamp.corner = Corner::BottomRight;
-    app.st.settings.stamp.font_size = 16.0;
-    app.st.settings.stamp.margin = 10.0;
+    app.st.settings.stamp.font_size = 8.0; // unitless text size: 8 % of the shorter side
+    app.st.settings.stamp.margin = 4.0; // percent of the shorter side
     app.st.settings.stamp.color = [255, 255, 0, 255];
     app.st.settings.stamp.background = false;
     let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
@@ -119,12 +119,12 @@ fn stamp_settings_drive_new_screenshots() {
     match &st.kind {
         framestep::annotations::Kind::Text { pos, text, size, bg } => {
             assert_eq!(text, "cfr30_gop12_bframes.mp4 >> 3s #10");
-            assert_eq!(*size, 16.0);
+            assert!((*size - 0.08).abs() < 1e-6, "font size is a fraction of the shorter side: {size}");
             assert!(bg.is_none());
-            let b = st.bounds();
-            assert!((b[2] - (400.0 - 10.0)).abs() < 1.5, "right edge at width - margin, got {}", b[2]);
-            assert!((b[3] - (240.0 - 10.0)).abs() < 1.5, "bottom edge at height - margin, got {}", b[3]);
-            assert!(pos[0] > 100.0 && pos[1] > 150.0, "bottom-right placement: {pos:?}");
+            let b = st.bounds(240.0);
+            assert!((b[2] - (400.0 - 9.6)).abs() < 1.5, "right edge at width - margin, got {}", b[2]);
+            assert!((b[3] - (240.0 - 9.6)).abs() < 1.5, "bottom edge at height - margin, got {}", b[3]);
+            assert!(pos[0] > 20.0 && pos[1] > 150.0, "bottom-right placement: {pos:?}");
         }
         other => panic!("{other:?}"),
     }

@@ -79,7 +79,7 @@ impl AppState {
         let mut anns: Vec<Annotation> = vec![];
         anns.push(default_stamp(next_id(&anns), stamp, pristine.width(), pristine.height(), &self.settings.stamp));
         let shot = Shot {
-            version: 1,
+            version: crate::annotations::FORMAT_VERSION,
             id,
             video: file_name,
             frame: n,
@@ -186,21 +186,27 @@ impl AppState {
     }
 }
 
-/// Default stamp object for a new screenshot of `w x h`, placed/sized per the stamp settings
-/// (automatic size is scaled to the crop but never wider than the image).
+/// Automatic stamp font size: this fraction of the crop's shorter side (shrunk if the text would
+/// be wider than 92 % of the crop).
+pub const AUTO_STAMP_FRAC: f32 = 0.055;
+
+/// Default stamp object for a new screenshot of `w x h`. Everything is relative to the crop:
+/// font size (fraction of the shorter side; unitless setting x TEXT_UNIT, 0 = automatic) and margin
+/// (setting is a percentage of the shorter side).
 pub fn default_stamp(id: u32, text: String, w: u32, h: u32, cfg: &crate::settings::StampSettings) -> Annotation {
+    let short = crate::annotations::short_side(w, h);
     let (tw, _) = render::text_size(&text, 1.0);
     let pad = if cfg.background { render::TEXT_PAD } else { 0.0 };
-    let size = if cfg.font_size > 0.0 {
-        cfg.font_size
+    let frac = if cfg.font_size > 0.0 {
+        crate::annotations::text_frac(cfg.font_size)
     } else {
-        let auto = (h.min(w) as f32 / 14.0).clamp(12.0, 40.0);
-        let fit = (w as f32 * 0.92) / (tw + 2.0 * pad);
-        auto.min(fit).max(7.0)
+        let fit_px = (w as f32 * 0.92) / (tw + 2.0 * pad);
+        AUTO_STAMP_FRAC.min(fit_px / short).max(0.005)
     };
-    let [_, _, bw, bh] = render::text_bounds([0.0, 0.0], &text, size, cfg.background);
+    let size_px = frac * short;
+    let [_, _, bw, bh] = render::text_bounds([0.0, 0.0], &text, size_px, cfg.background);
     use crate::settings::Corner::*;
-    let m = cfg.margin;
+    let m = cfg.margin / 100.0 * short;
     let x = match cfg.corner {
         TopLeft | BottomLeft => m,
         TopRight | BottomRight => (w as f32 - bw - m).max(0.0),
@@ -209,7 +215,7 @@ pub fn default_stamp(id: u32, text: String, w: u32, h: u32, cfg: &crate::setting
         TopLeft | TopRight => m,
         BottomLeft | BottomRight => (h as f32 - bh - m).max(0.0),
     };
-    Annotation::new_stamp(id, text, [x, y], size, cfg.color, if cfg.background { Some(cfg.bg_color) } else { None })
+    Annotation::new_stamp(id, text, [x, y], frac, cfg.color, if cfg.background { Some(cfg.bg_color) } else { None })
 }
 impl AppState {
     fn tex_from(ctx: &egui::Context, name: String, img: &RgbaImage, nearest: bool) -> egui::TextureHandle {

@@ -74,7 +74,7 @@ fn add_select_move_resize_delete_with_undo_redo() {
     assert_eq!(st.shots[idx].meta.annotations[i].kind, Kind::Rect { a: [60.0, 65.0], b: [160.0, 145.0] });
     // resize via handle 2 (bottom-right)
     st.edit_snapshot(idx);
-    st.shots[idx].meta.annotations[i].move_handle(2, [200.0, 190.0]);
+    st.shots[idx].meta.annotations[i].move_handle(2, [200.0, 190.0], 200.0);
     assert_eq!(st.shots[idx].meta.annotations[i].kind, Kind::Rect { a: [60.0, 65.0], b: [200.0, 190.0] });
 
     // property change is one coalesced undo step
@@ -146,7 +146,7 @@ fn annotations_persist_and_are_still_editable_after_reopen() {
         st.add_annotation(idx, Kind::Rect { a: [20.0, 30.0], b: [120.0, 110.0] });
         st.add_annotation(idx, Kind::Arrow { from: [200.0, 150.0], to: [260.0, 100.0] });
         st.add_annotation(idx, Kind::Freehand { points: vec![[10.0, 190.0], [40.0, 170.0], [80.0, 185.0]] });
-        st.add_annotation(idx, Kind::Text { pos: [150.0, 20.0], text: "hello whale".into(), size: 24.0, bg: Some([0, 0, 0, 200]) });
+        st.add_annotation(idx, Kind::Text { pos: [150.0, 20.0], text: "hello whale".into(), size: 0.12, bg: Some([0, 0, 0, 200]) });
         st.flush_dirty();
     }
     let saved = app.st.shots[idx].meta.clone();
@@ -173,7 +173,7 @@ fn export_flattens_shapes_text_and_stamp_at_expected_pixels() {
     st.add_annotation(idx, Kind::Line { from: [10.0, 190.0], to: [310.0, 190.0] });
     st.editor.color = [0, 0, 255, 255];
     st.add_annotation(idx, Kind::Ellipse { a: [170.0, 60.0], b: [300.0, 150.0] });
-    st.add_annotation(idx, Kind::Text { pos: [20.0, 150.0], text: "WHALE".into(), size: 32.0, bg: Some([255, 255, 0, 255]) });
+    st.add_annotation(idx, Kind::Text { pos: [20.0, 150.0], text: "WHALE".into(), size: 0.16, bg: Some([255, 255, 0, 255]) });
     let dir = st.project.as_ref().unwrap().exports_dir();
     let png = st.export_shot(idx, false, &dir).unwrap();
     let out = image::open(&png).unwrap().to_rgba8();

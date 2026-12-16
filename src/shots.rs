@@ -139,7 +139,26 @@ pub struct Shot {
     pub frame_size: [u32; 2],
     /// Seconds since the Unix epoch.
     pub created: u64,
+    #[serde(default)]
     pub annotations: Vec<Annotation>,
+}
+
+impl Shot {
+    /// Upgrade a version-1 shot (absolute pixel sizes) to the relative format using the pristine
+    /// image's shorter side `short_px`. No-op for current versions. Returns true if changed.
+    pub fn migrate(&mut self, short_px: f32) -> bool {
+        if self.version >= crate::annotations::FORMAT_VERSION {
+            for a in &mut self.annotations {
+                a.normalize();
+            }
+            return false;
+        }
+        for a in &mut self.annotations {
+            a.migrate_from_px(short_px);
+        }
+        self.version = crate::annotations::FORMAT_VERSION;
+        true
+    }
 }
 
 /// Timer that returns the focus window to the tile view 20 s (configurable) after a capture,

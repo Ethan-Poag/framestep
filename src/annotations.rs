@@ -7,6 +7,38 @@ use serde::{Deserialize, Serialize};
 pub type Pt = [f32; 2];
 pub type Rgba = [u8; 4];
 
+// ---- sizes are relative to the crop -------------------------------------------------------
+// `Annotation::width` and the text `size` are stored as a FRACTION of the crop's SHORTER side
+// (format version 2), so an annotation looks the same relative to the picture on any crop size.
+// The UI works with a unitless "size" (1..=20) that maps linearly to the fraction.
+/// Stroke fraction per unit of the stroke slider: size 4 -> 1.4 % of the shorter side.
+pub const STROKE_UNIT: f32 = 0.0035;
+/// Text fraction per unit of the text-size slider: size 6 -> 6 % of the shorter side.
+pub const TEXT_UNIT: f32 = 0.01;
+pub const SIZE_MIN: f32 = 1.0;
+pub const SIZE_MAX: f32 = 20.0;
+pub const DEFAULT_STROKE_SIZE: f32 = 4.0;
+pub const DEFAULT_TEXT_SIZE: f32 = 6.0;
+/// Version of the annotation/shot JSON format that uses fractions.
+pub const FORMAT_VERSION: u32 = 2;
+
+pub fn stroke_frac(size: f32) -> f32 {
+    size * STROKE_UNIT
+}
+pub fn stroke_size(frac: f32) -> f32 {
+    frac / STROKE_UNIT
+}
+pub fn text_frac(size: f32) -> f32 {
+    size * TEXT_UNIT
+}
+pub fn text_size_units(frac: f32) -> f32 {
+    frac / TEXT_UNIT
+}
+/// Shorter side of an image in pixels (the reference length for all relative sizes).
+pub fn short_side(w: u32, h: u32) -> f32 {
+    w.min(h).max(1) as f32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -26,8 +58,15 @@ pub enum Kind {
     Arrow { from: Pt, to: Pt },
     Line { from: Pt, to: Pt },
     Freehand { points: Vec<Pt> },
-    /// Text with top-left at `pos`; `size` is the font size in image pixels; optional background box.
-    Text { pos: Pt, text: String, size: f32, bg: Option<Rgba> },
+    /// Text with top-left at `pos`; optional background box.
+    Text {
+        pos: Pt,
+        text: String,
+        /// Font size as a fraction of the crop's shorter side (0 = default).
+        #[serde(default)]
+        size: f32,
+        bg: Option<Rgba>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,7 +78,9 @@ pub struct Annotation {
     pub visible: bool,
     /// Stroke colour (text colour for text).
     pub color: Rgba,
-    /// Stroke width in image pixels (unused for text).
+    /// Stroke width as a fraction of the crop's shorter side (unused for text).
+    /// 0 (missing in an old file) means "default".
+    #[serde(default)]
     pub width: f32,
     #[serde(flatten)]
     pub kind: Kind,
@@ -50,12 +91,41 @@ fn yes() -> bool {
 }
 
 impl Annotation {
+    /// Fill in defaults for values missing from old/partial files.
+    pub fn normalize(&mut self) {
+        if !(self.width > 0.0) {
+            self.width = stroke_frac(DEFAULT_STROKE_SIZE);
+        }
+        if let Kind::Text { size, .. } = &mut self.kind {
+            if !(*size > 0.0) {
+                *size = text_frac(DEFAULT_TEXT_SIZE);
+            }
+        }
+    }
+
+    /// Convert a version-1 annotation (absolute pixels) to fractions of `short` (the crop's shorter side in px).
+    pub fn migrate_from_px(&mut self, short: f32) {
+        let short = short.max(1.0);
+        if self.width > 0.0 {
+            self.width /= short;
+        }
+        if let Kind::Text { size, .. } = &mut self.kind {
+            if *size > 0.0 {
+                *size /= short;
+            }
+        }
+        self.normalize();
+    }
+}
+
+impl Annotation {
     pub fn new(id: u32, kind: Kind, color: Rgba, width: f32) -> Self {
         Self { id, role: Role::Normal, visible: true, color, width, kind }
     }
 
+    /// `size` is the font size as a fraction of the crop's shorter side.
     pub fn new_stamp(id: u32, text: String, pos: Pt, size: f32, color: Rgba, bg: Option<Rgba>) -> Self {
-        Self { id, role: Role::Stamp, visible: true, color, width: 1.0, kind: Kind::Text { pos, text, size, bg } }
+        Self { id, role: Role::Stamp, visible: true, color, width: stroke_frac(DEFAULT_STROKE_SIZE), kind: Kind::Text { pos, text, size, bg } }
     }
 
     pub fn label(&self) -> String {
@@ -74,7 +144,7 @@ impl Annotation {
     }
 
     /// Axis-aligned bounds `[x0, y0, x1, y1]` (without stroke width).
-    pub fn bounds(&self) -> [f32; 4] {
+    pub fn bounds(&self, short: f32) -> [f32; 4] {
         match &self.kind {
             Kind::Rect { a, b } | Kind::Ellipse { a, b } | Kind::Arrow { from: a, to: b } | Kind::Line { from: a, to: b } => {
                 [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
@@ -87,7 +157,7 @@ impl Annotation {
                 if points.is_empty() { [0.0; 4] } else { r }
             }
             Kind::Text { pos, text, size, bg } => {
-                let [x, y, w, h] = crate::render::text_bounds(*pos, text, *size, bg.is_some());
+                let [x, y, w, h] = crate::render::text_bounds(*pos, text, *size * short, bg.is_some());
                 [x, y, x + w, y + h]
             }
         }
@@ -95,8 +165,8 @@ impl Annotation {
 
     /// Does a click at `p` select this annotation? `tol` is the pick tolerance in image pixels.
     /// Shapes are hollow, so rectangles/ellipses are picked by their outline, text by its box.
-    pub fn hit(&self, p: Pt, tol: f32) -> bool {
-        let t = tol + self.width * 0.5;
+    pub fn hit(&self, p: Pt, tol: f32, short: f32) -> bool {
+        let t = tol + self.width * short * 0.5;
         match &self.kind {
             Kind::Rect { a, b } => {
                 let [x0, y0, x1, y1] = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
@@ -119,19 +189,19 @@ impl Annotation {
                 _ => points.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) <= t),
             },
             Kind::Text { .. } => {
-                let [x0, y0, x1, y1] = self.bounds();
+                let [x0, y0, x1, y1] = self.bounds(short);
                 p[0] >= x0 - tol && p[0] <= x1 + tol && p[1] >= y0 - tol && p[1] <= y1 + tol
             }
         }
     }
 
     /// Resize handles in image coordinates.
-    pub fn handles(&self) -> Vec<Pt> {
+    pub fn handles(&self, short: f32) -> Vec<Pt> {
         match &self.kind {
             Kind::Rect { a, b } | Kind::Ellipse { a, b } => vec![*a, [b[0], a[1]], *b, [a[0], b[1]]],
             Kind::Arrow { from, to } | Kind::Line { from, to } => vec![*from, *to],
             Kind::Text { .. } => {
-                let [_, _, x1, y1] = self.bounds();
+                let [_, _, x1, y1] = self.bounds(short);
                 vec![[x1, y1]]
             }
             Kind::Freehand { .. } => vec![],
@@ -139,7 +209,7 @@ impl Annotation {
     }
 
     /// Drag handle `i` (as numbered by [`handles`]) to `p`.
-    pub fn move_handle(&mut self, i: usize, p: Pt) {
+    pub fn move_handle(&mut self, i: usize, p: Pt, short: f32) {
         match &mut self.kind {
             Kind::Rect { a, b } | Kind::Ellipse { a, b } => match i {
                 0 => *a = p,
@@ -161,9 +231,10 @@ impl Annotation {
             },
             Kind::Text { pos, text, size, bg } => {
                 // Scale the font so the box's bottom edge follows the pointer.
-                let [_, y, _, h] = crate::render::text_bounds(*pos, text, *size, bg.is_some());
-                let ratio = h / size.max(1.0);
-                *size = ((p[1] - y) / ratio.max(0.1)).clamp(6.0, 400.0);
+                let px = *size * short;
+                let [_, y, _, h] = crate::render::text_bounds(*pos, text, px, bg.is_some());
+                let ratio = h / px.max(1.0);
+                *size = (((p[1] - y) / ratio.max(0.1)) / short).clamp(0.01, 0.4);
             }
             Kind::Freehand { .. } => {}
         }
@@ -203,9 +274,9 @@ pub fn dist_to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
     dist(p, [a[0] + t * dx, a[1] + t * dy])
 }
 
-/// The two wing end points of an arrow head at `to`.
-pub fn arrow_head(from: Pt, to: Pt, width: f32) -> [Pt; 2] {
-    let len = (width * 4.0).max(12.0);
+/// The two wing end points of an arrow head at `to`; `width_px` is the stroke width in pixels, the head scales with it.
+pub fn arrow_head(from: Pt, to: Pt, width_px: f32) -> [Pt; 2] {
+    let len = (width_px * 4.5).max(5.0);
     let ang = (from[1] - to[1]).atan2(from[0] - to[0]);
     let spread = 0.45f32;
     let w = |a: f32| [to[0] + len * a.cos(), to[1] + len * a.sin()];
@@ -217,8 +288,8 @@ pub fn next_id(anns: &[Annotation]) -> u32 {
 }
 
 /// Topmost visible annotation under `p` (later = on top).
-pub fn pick(anns: &[Annotation], p: Pt, tol: f32) -> Option<usize> {
-    anns.iter().enumerate().rev().find(|(_, a)| a.visible && a.hit(p, tol)).map(|(i, _)| i)
+pub fn pick(anns: &[Annotation], p: Pt, tol: f32, short: f32) -> Option<usize> {
+    anns.iter().enumerate().rev().find(|(_, a)| a.visible && a.hit(p, tol, short)).map(|(i, _)| i)
 }
 
 /// Snapshot-based undo/redo of the annotation list.
@@ -284,19 +355,29 @@ impl History {
 mod tests {
     use super::*;
 
+    /// All geometry literals in these tests are written in pixels of a 100 px-short-side crop.
+    const S: f32 = 100.0;
+    fn anp(id: u32, kind: Kind, color: Rgba, width_px: f32) -> Annotation {
+        let kind = match kind {
+            Kind::Text { pos, text, size, bg } => Kind::Text { pos, text, size: size / S, bg },
+            k => k,
+        };
+        Annotation::new(id, kind, color, width_px / S)
+    }
+
     fn rect(id: u32, a: Pt, b: Pt) -> Annotation {
-        Annotation::new(id, Kind::Rect { a, b }, [255, 0, 0, 255], 4.0)
+        anp(id, Kind::Rect { a, b }, [255, 0, 0, 255], 4.0)
     }
 
     fn all_kinds() -> Vec<Annotation> {
         vec![
             rect(1, [10.0, 20.0], [110.0, 90.0]),
-            Annotation::new(2, Kind::Ellipse { a: [5.0, 5.0], b: [50.0, 30.0] }, [0, 255, 0, 200], 2.5),
-            Annotation::new(3, Kind::Arrow { from: [0.0, 0.0], to: [40.0, 40.0] }, [0, 0, 255, 255], 3.0),
-            Annotation::new(4, Kind::Line { from: [1.0, 2.0], to: [3.0, 4.0] }, [1, 2, 3, 4], 1.0),
-            Annotation::new(5, Kind::Freehand { points: vec![[1.0, 1.0], [2.0, 3.0], [8.5, 9.25]] }, [9, 9, 9, 255], 6.0),
-            Annotation::new(6, Kind::Text { pos: [3.0, 4.0], text: "hello\nworld".into(), size: 18.0, bg: Some([0, 0, 0, 128]) }, [255, 255, 255, 255], 1.0),
-            Annotation::new_stamp(7, "clip  5m32s  frame25".into(), [6.0, 6.0], 14.0, [255, 255, 255, 255], None),
+            anp(2, Kind::Ellipse { a: [5.0, 5.0], b: [50.0, 30.0] }, [0, 255, 0, 200], 2.5),
+            anp(3, Kind::Arrow { from: [0.0, 0.0], to: [40.0, 40.0] }, [0, 0, 255, 255], 3.0),
+            anp(4, Kind::Line { from: [1.0, 2.0], to: [3.0, 4.0] }, [1, 2, 3, 4], 1.0),
+            anp(5, Kind::Freehand { points: vec![[1.0, 1.0], [2.0, 3.0], [8.5, 9.25]] }, [9, 9, 9, 255], 6.0),
+            anp(6, Kind::Text { pos: [3.0, 4.0], text: "hello\nworld".into(), size: 18.0, bg: Some([0, 0, 0, 128]) }, [255, 255, 255, 255], 1.0),
+            Annotation::new_stamp(7, "clip  5m32s  frame25".into(), [6.0, 6.0], 0.14, [255, 255, 255, 255], None),
         ]
     }
 
@@ -320,62 +401,62 @@ mod tests {
     #[test]
     fn hit_rect_outline_only() {
         let r = rect(1, [10.0, 20.0], [110.0, 90.0]);
-        assert!(r.hit([10.0, 50.0], 3.0)); // on left edge
-        assert!(r.hit([60.0, 90.0], 3.0)); // bottom edge
-        assert!(r.hit([60.0, 92.0], 3.0)); // within stroke + tol
-        assert!(!r.hit([60.0, 55.0], 3.0)); // hollow inside
-        assert!(!r.hit([200.0, 55.0], 3.0)); // far outside
+        assert!(r.hit([10.0, 50.0], 3.0, S)); // on left edge
+        assert!(r.hit([60.0, 90.0], 3.0, S)); // bottom edge
+        assert!(r.hit([60.0, 92.0], 3.0, S)); // within stroke + tol
+        assert!(!r.hit([60.0, 55.0], 3.0, S)); // hollow inside
+        assert!(!r.hit([200.0, 55.0], 3.0, S)); // far outside
     }
 
     #[test]
     fn hit_ellipse_line_arrow_freehand_text() {
-        let e = Annotation::new(1, Kind::Ellipse { a: [0.0, 0.0], b: [100.0, 50.0] }, [0; 4], 2.0);
-        assert!(e.hit([100.0, 25.0], 2.0)); // right extreme
-        assert!(e.hit([50.0, 0.0], 2.0)); // top extreme
-        assert!(!e.hit([50.0, 25.0], 2.0)); // centre
-        let l = Annotation::new(2, Kind::Line { from: [0.0, 0.0], to: [100.0, 0.0] }, [0; 4], 2.0);
-        assert!(l.hit([50.0, 2.5], 2.0));
-        assert!(!l.hit([50.0, 10.0], 2.0));
-        assert!(!l.hit([120.0, 0.0], 2.0)); // beyond the end
-        let f = Annotation::new(3, Kind::Freehand { points: vec![[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]] }, [0; 4], 2.0);
-        assert!(f.hit([15.0, 5.0], 2.0));
-        assert!(!f.hit([10.0, 0.0], 2.0));
-        let t = Annotation::new(4, Kind::Text { pos: [10.0, 10.0], text: "abc".into(), size: 20.0, bg: None }, [0; 4], 1.0);
-        let b = t.bounds();
-        assert!(t.hit([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], 1.0));
-        assert!(!t.hit([b[2] + 30.0, b[1]], 1.0));
+        let e = anp(1, Kind::Ellipse { a: [0.0, 0.0], b: [100.0, 50.0] }, [0; 4], 2.0);
+        assert!(e.hit([100.0, 25.0], 2.0, S)); // right extreme
+        assert!(e.hit([50.0, 0.0], 2.0, S)); // top extreme
+        assert!(!e.hit([50.0, 25.0], 2.0, S)); // centre
+        let l = anp(2, Kind::Line { from: [0.0, 0.0], to: [100.0, 0.0] }, [0; 4], 2.0);
+        assert!(l.hit([50.0, 2.5], 2.0, S));
+        assert!(!l.hit([50.0, 10.0], 2.0, S));
+        assert!(!l.hit([120.0, 0.0], 2.0, S)); // beyond the end
+        let f = anp(3, Kind::Freehand { points: vec![[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]] }, [0; 4], 2.0);
+        assert!(f.hit([15.0, 5.0], 2.0, S));
+        assert!(!f.hit([10.0, 0.0], 2.0, S));
+        let t = anp(4, Kind::Text { pos: [10.0, 10.0], text: "abc".into(), size: 20.0, bg: None }, [0; 4], 1.0);
+        let b = t.bounds(S);
+        assert!(t.hit([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], 1.0, S));
+        assert!(!t.hit([b[2] + 30.0, b[1]], 1.0, S));
     }
 
     #[test]
     fn pick_returns_topmost_visible() {
         let mut anns = vec![rect(1, [0.0, 0.0], [100.0, 100.0]), rect(2, [0.0, 0.0], [100.0, 100.0])];
-        assert_eq!(pick(&anns, [0.0, 50.0], 3.0), Some(1));
+        assert_eq!(pick(&anns, [0.0, 50.0], 3.0, S), Some(1));
         anns[1].visible = false;
-        assert_eq!(pick(&anns, [0.0, 50.0], 3.0), Some(0));
-        assert_eq!(pick(&anns, [50.0, 50.0], 3.0), None);
+        assert_eq!(pick(&anns, [0.0, 50.0], 3.0, S), Some(0));
+        assert_eq!(pick(&anns, [50.0, 50.0], 3.0, S), None);
     }
 
     #[test]
     fn handles_resize_and_translate() {
         let mut r = rect(1, [10.0, 20.0], [110.0, 90.0]);
-        assert_eq!(r.handles().len(), 4);
-        r.move_handle(2, [200.0, 150.0]);
+        assert_eq!(r.handles(S).len(), 4);
+        r.move_handle(2, [200.0, 150.0], S);
         assert_eq!(r.kind, Kind::Rect { a: [10.0, 20.0], b: [200.0, 150.0] });
-        r.move_handle(1, [220.0, 5.0]); // top-right: x of b, y of a
+        r.move_handle(1, [220.0, 5.0], S); // top-right: x of b, y of a
         assert_eq!(r.kind, Kind::Rect { a: [10.0, 5.0], b: [220.0, 150.0] });
         r.translate([5.0, -5.0]);
         assert_eq!(r.kind, Kind::Rect { a: [15.0, 0.0], b: [225.0, 145.0] });
-        let mut l = Annotation::new(2, Kind::Arrow { from: [0.0, 0.0], to: [10.0, 10.0] }, [0; 4], 2.0);
-        l.move_handle(0, [-5.0, 3.0]);
+        let mut l = anp(2, Kind::Arrow { from: [0.0, 0.0], to: [10.0, 10.0] }, [0; 4], 2.0);
+        l.move_handle(0, [-5.0, 3.0], S);
         assert_eq!(l.kind, Kind::Arrow { from: [-5.0, 3.0], to: [10.0, 10.0] });
-        let mut f = Annotation::new(3, Kind::Freehand { points: vec![[0.0, 0.0], [1.0, 1.0]] }, [0; 4], 2.0);
+        let mut f = anp(3, Kind::Freehand { points: vec![[0.0, 0.0], [1.0, 1.0]] }, [0; 4], 2.0);
         f.translate([2.0, 3.0]);
         assert_eq!(f.kind, Kind::Freehand { points: vec![[2.0, 3.0], [3.0, 4.0]] });
-        assert!(f.handles().is_empty());
-        let mut t = Annotation::new(4, Kind::Text { pos: [0.0, 0.0], text: "x".into(), size: 20.0, bg: None }, [0; 4], 1.0);
-        let before = t.bounds()[3];
-        t.move_handle(0, [50.0, before * 2.0]);
-        match t.kind { Kind::Text { size, .. } => assert!((size - 40.0).abs() < 1.0, "size {size}"), _ => unreachable!() }
+        assert!(f.handles(S).is_empty());
+        let mut t = anp(4, Kind::Text { pos: [0.0, 0.0], text: "x".into(), size: 20.0, bg: None }, [0; 4], 1.0);
+        let before = t.bounds(S)[3];
+        t.move_handle(0, [50.0, before * 1.5], S);
+        match t.kind { Kind::Text { size, .. } => assert!((size - 0.3).abs() < 0.01, "size {size}"), _ => unreachable!() }
     }
 
     #[test]
@@ -413,7 +494,7 @@ mod tests {
         }
         // one undo reverts all ten changes
         let back = h.undo(&anns).unwrap();
-        assert_eq!(back[0].width, 4.0);
+        assert_eq!(back[0].width, 0.04);
         assert!(!h.can_undo());
         // a pause starts a new step
         h.record_coalesced("color", &back, 10.0);

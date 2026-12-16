@@ -131,7 +131,8 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
                     st.editor.drag = None;
                     st.editor.drag_snapshotted = false;
                     if let Some(i) = st.selected_ann_index(idx) {
-                        for (hi, h) in st.shots[idx].meta.annotations[i].handles().iter().enumerate() {
+                        let short = st.short_of(idx);
+                        for (hi, h) in st.shots[idx].meta.annotations[i].handles(short).iter().enumerate() {
                             if dist([pp.x, pp.y], [to_screen(*h).x, to_screen(*h).y]) < 9.0 {
                                 st.editor.drag = Some(DragOp::Handle(hi));
                                 break;
@@ -145,7 +146,7 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
                     }
                 }
                 Tool::Text => {
-                    let size = st.editor.text_size;
+                    let size = crate::annotations::text_frac(st.editor.text_size);
                     let id = st.add_annotation(idx, Kind::Text { pos: p, text: "Text".into(), size, bg: None });
                     let _ = id;
                     st.editor.focus_text = true;
@@ -190,10 +191,11 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
                         st.edit_snapshot(idx);
                         st.editor.drag_snapshotted = true;
                     }
+                    let short = st.short_of(idx);
                     let a = &mut st.shots[idx].meta.annotations[i];
                     match op {
                         DragOp::Move => a.translate([d.x / scale, d.y / scale]),
-                        DragOp::Handle(h) => a.move_handle(h, p),
+                        DragOp::Handle(h) => a.move_handle(h, p, short),
                     }
                     st.touch(idx);
                 }
@@ -203,8 +205,9 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
     if resp.drag_stopped() {
         if let Some(did) = st.editor.draft.take() {
             // discard accidental clicks (tiny shapes) and their undo step
+            let short = st.short_of(idx);
             let tiny = st.shots[idx].meta.annotations.iter().find(|a| a.id == did).map(|a| {
-                let b = a.bounds();
+                let b = a.bounds(short);
                 !matches!(a.kind, Kind::Freehand { .. }) && (b[2] - b[0]).abs() < 3.0 && (b[3] - b[1]).abs() < 3.0
             });
             if tiny == Some(true) {
@@ -225,8 +228,9 @@ fn canvas(ui: &mut egui::Ui, r: Rect, scale: f32, st: &mut AppState, idx: usize)
 fn selection_overlay(ui: &mut egui::Ui, r: Rect, scale: f32, st: &AppState, idx: usize) {
     let Some(i) = st.selected_ann_index(idx) else { return };
     let a: &Annotation = &st.shots[idx].meta.annotations[i];
-    let b = a.bounds();
-    let pad = a.width * 0.5 * scale + 3.0;
+    let short = st.short_of(idx);
+    let b = a.bounds(short);
+    let pad = a.width * short * 0.5 * scale + 3.0;
     let br = Rect::from_min_max(
         Pos2::new(r.min.x + b[0] * scale - pad, r.min.y + b[1] * scale - pad),
         Pos2::new(r.min.x + b[2] * scale + pad, r.min.y + b[3] * scale + pad),
@@ -237,7 +241,7 @@ fn selection_overlay(ui: &mut egui::Ui, r: Rect, scale: f32, st: &AppState, idx:
     for (s, e) in [(br.left_top(), br.right_top()), (br.right_top(), br.right_bottom()), (br.right_bottom(), br.left_bottom()), (br.left_bottom(), br.left_top())] {
         p.extend(Shape_dashed(s, e, stroke));
     }
-    for h in a.handles() {
+    for h in a.handles(short) {
         let c = Pos2::new(r.min.x + h[0] * scale, r.min.y + h[1] * scale);
         let hr = Rect::from_center_size(c, Vec2::splat(9.0));
         p.rect_filled(hr, 1.0, Color32::WHITE);

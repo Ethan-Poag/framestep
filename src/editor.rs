@@ -73,6 +73,12 @@ impl Default for Editor {
 }
 
 impl AppState {
+    /// Shorter side (px) of screenshot `idx` - the reference length of all relative sizes.
+    pub fn short_of(&self, idx: usize) -> f32 {
+        let c = self.shots[idx].meta.crop;
+        crate::annotations::short_side(c.w, c.h)
+    }
+
     fn anns(&self, idx: usize) -> &Vec<Annotation> {
         &self.shots[idx].meta.annotations
     }
@@ -127,7 +133,7 @@ impl AppState {
     pub fn add_annotation(&mut self, idx: usize, kind: Kind) -> u32 {
         self.edit_snapshot(idx);
         let id = next_id(self.anns(idx));
-        let ann = Annotation::new(id, kind, self.editor.color, self.editor.width);
+        let ann = Annotation::new(id, kind, self.editor.color, crate::annotations::stroke_frac(self.editor.width));
         self.shots[idx].meta.annotations.push(ann);
         self.editor.selected = Some(id);
         self.touch(idx);
@@ -192,7 +198,8 @@ impl AppState {
 
     /// Select the topmost annotation at image point `p`.
     pub fn select_at(&mut self, idx: usize, p: [f32; 2], tol: f32) -> Option<usize> {
-        let i = pick(self.anns(idx), p, tol);
+        let short = self.short_of(idx);
+        let i = pick(self.anns(idx), p, tol, short);
         self.editor.selected = i.map(|i| self.anns(idx)[i].id);
         i
     }

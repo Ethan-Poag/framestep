@@ -1,4 +1,4 @@
-use crate::annotations::{Kind, Role};
+use crate::annotations::{stroke_frac, stroke_size, text_frac, text_size_units, Kind, Role, SIZE_MAX, SIZE_MIN};
 use crate::app::{AppState, FocusMode};
 use crate::editor::Tool;
 
@@ -45,8 +45,8 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
                 st.editor.color = c.to_srgba_unmultiplied();
             }
         });
-        ui.add(egui::Slider::new(&mut st.editor.width, 1.0..=40.0).text("Stroke"));
-        ui.add(egui::Slider::new(&mut st.editor.text_size, 8.0..=160.0).text("Text size"));
+        ui.add(egui::Slider::new(&mut st.editor.width, SIZE_MIN..=SIZE_MAX).text("Stroke")).on_hover_text("Relative to the screenshot size: looks the same on small and large crops");
+        ui.add(egui::Slider::new(&mut st.editor.text_size, SIZE_MIN..=SIZE_MAX).text("Text size"));
     });
     st.sync_settings_from_editor();
     let Some(idx) = idx else { return };
@@ -98,9 +98,9 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
         }
     });
     if !matches!(a.kind, Kind::Text { .. }) {
-        let mut w = a.width;
-        if ui.add(egui::Slider::new(&mut w, 1.0..=40.0).text("Stroke")).changed() {
-            st.set_selected(idx, "width", |a| a.width = w);
+        let mut w = stroke_size(a.width);
+        if ui.add(egui::Slider::new(&mut w, SIZE_MIN..=SIZE_MAX).text("Stroke")).changed() {
+            st.set_selected(idx, "width", |a| a.width = stroke_frac(w));
         }
     }
     if let Kind::Text { text, size, bg, .. } = &a.kind {
@@ -124,11 +124,11 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
                 }
             });
         }
-        let mut s = *size;
-        if ui.add(egui::Slider::new(&mut s, 6.0..=200.0).text("Size")).changed() {
+        let mut s = text_size_units(*size);
+        if ui.add(egui::Slider::new(&mut s, SIZE_MIN..=SIZE_MAX).text("Size")).changed() {
             st.set_selected(idx, "size", |a| {
                 if let Kind::Text { size, .. } = &mut a.kind {
-                    *size = s;
+                    *size = text_frac(s);
                 }
             });
         }

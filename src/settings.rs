@@ -47,8 +47,10 @@ pub struct StampSettings {
     /// Placeholders: {file} {filename} {time} {frame}
     pub template: String,
     pub corner: Corner,
-    /// Font size in image pixels; 0 = automatic (scaled to the crop).
+    /// Font size as a unitless text size (1-20, same scale as annotation text; a fraction of the
+    /// crop's shorter side); 0 = automatic (5.5 % of the shorter side, shrunk to fit the width).
     pub font_size: f32,
+    /// Distance from the corner, in percent of the crop's shorter side.
     pub margin: f32,
     pub color: Rgba,
     pub background: bool,
@@ -61,7 +63,7 @@ impl Default for StampSettings {
             template: crate::shots::DEFAULT_STAMP_TEMPLATE.to_string(),
             corner: Corner::TopLeft,
             font_size: 0.0,
-            margin: 6.0,
+            margin: 2.0,
             color: [255, 255, 255, 255],
             background: true,
             bg_color: [0, 0, 0, 170],
@@ -88,13 +90,15 @@ impl Default for ExportSettings {
 #[serde(default)]
 pub struct AnnotationDefaults {
     pub color: Rgba,
+    /// Unitless stroke size (1-20; fraction of the crop's shorter side = size x 0.35 %).
     pub width: f32,
+    /// Unitless text size (1-20; fraction of the shorter side = size x 1 %).
     pub text_size: f32,
 }
 
 impl Default for AnnotationDefaults {
     fn default() -> Self {
-        Self { color: [255, 40, 40, 255], width: 4.0, text_size: 28.0 }
+        Self { color: [255, 40, 40, 255], width: crate::annotations::DEFAULT_STROKE_SIZE, text_size: crate::annotations::DEFAULT_TEXT_SIZE }
     }
 }
 
@@ -124,7 +128,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: SETTINGS_VERSION,
             theme: Theme::Dark,
             ui_scale: 1.0,
             audio_default: true,
@@ -139,6 +143,12 @@ impl Default for Settings {
         }
     }
 }
+
+/// Settings format version. 2 = relative sizes (see docs/RELATIVE_SIZES.md); 1 stored pixels.
+pub const SETTINGS_VERSION: u32 = 2;
+
+/// Reference crop shorter side (px) used to convert old pixel values in version-1 settings files.
+pub const V1_REFERENCE_SHORT: f32 = 300.0;
 
 /// Per-user configuration directory for FrameStep.
 pub fn config_dir() -> PathBuf {
@@ -171,6 +181,12 @@ impl Settings {
         let Ok(bytes) = std::fs::read(&path) else { return Settings::default() };
         match serde_json::from_slice::<Settings>(&bytes) {
             Ok(mut s) => {
+                if s.version < SETTINGS_VERSION {
+                    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                    let _ = std::fs::copy(&path, path.with_extension("json.v1.bak"));
+                    s.migrate_v1(&raw);
+                    let _ = s.save_to(dir);
+                }
                 s.sanitize();
                 s
             }
@@ -198,15 +214,35 @@ impl Settings {
         self.save_to(&config_dir())
     }
 
+    /// Convert pixel values of a version-1 file (only the fields that were present) to the
+    /// relative units, assuming a 300 px reference crop. Defaults of absent fields are already new units.
+    pub fn migrate_v1(&mut self, raw: &serde_json::Value) {
+        use crate::annotations::{stroke_size, text_size_units, SIZE_MAX, SIZE_MIN};
+        let r = V1_REFERENCE_SHORT;
+        if let Some(px) = raw.pointer("/annotation/width").and_then(|v| v.as_f64()) {
+            self.annotation.width = stroke_size(px as f32 / r).clamp(SIZE_MIN, SIZE_MAX);
+        }
+        if let Some(px) = raw.pointer("/annotation/text_size").and_then(|v| v.as_f64()) {
+            self.annotation.text_size = text_size_units(px as f32 / r).clamp(SIZE_MIN, SIZE_MAX);
+        }
+        if let Some(px) = raw.pointer("/stamp/font_size").and_then(|v| v.as_f64()) {
+            self.stamp.font_size = if px > 0.0 { text_size_units(px as f32 / r).clamp(SIZE_MIN, SIZE_MAX) } else { 0.0 };
+        }
+        if let Some(px) = raw.pointer("/stamp/margin").and_then(|v| v.as_f64()) {
+            self.stamp.margin = (px as f32 / r * 100.0).clamp(0.0, 20.0);
+        }
+        self.version = SETTINGS_VERSION;
+    }
+
     /// Clamp values to sane ranges (hand-edited files).
     pub fn sanitize(&mut self) {
         self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.5, 3.0) } else { 1.0 };
         self.auto_return_secs = if self.auto_return_secs.is_finite() { self.auto_return_secs.clamp(0.0, 3600.0) } else { 20.0 };
         self.export.jpeg_quality = self.export.jpeg_quality.clamp(1, 100);
-        self.annotation.width = self.annotation.width.clamp(1.0, 100.0);
-        self.annotation.text_size = self.annotation.text_size.clamp(6.0, 400.0);
-        self.stamp.font_size = self.stamp.font_size.clamp(0.0, 400.0);
-        self.stamp.margin = self.stamp.margin.clamp(0.0, 200.0);
+        self.annotation.width = self.annotation.width.clamp(crate::annotations::SIZE_MIN, crate::annotations::SIZE_MAX);
+        self.annotation.text_size = self.annotation.text_size.clamp(crate::annotations::SIZE_MIN, crate::annotations::SIZE_MAX);
+        self.stamp.font_size = self.stamp.font_size.clamp(0.0, crate::annotations::SIZE_MAX);
+        self.stamp.margin = self.stamp.margin.clamp(0.0, 20.0);
     }
 
     /// Folder for exports of a video that lives in `video_folder`.
@@ -250,7 +286,7 @@ mod tests {
         s.last_folder = Some("/data/whales".into());
         s.stamp.template = "{file} | {time} | f{frame}".into();
         s.stamp.corner = Corner::BottomRight;
-        s.stamp.font_size = 22.0;
+        s.stamp.font_size = 9.0;
         s.stamp.color = [255, 255, 0, 255];
         s.export.jpeg = true;
         s.export.jpeg_quality = 70;
