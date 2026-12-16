@@ -1,4 +1,6 @@
-# Pixel integrity audit (M5.2)
+# Pixel integrity audit (M5.2) - updated for v0.1.3
+
+> **v0.1.3 policy change (read first):** annotated *exports* are now scaled by **pixel replication only** (nearest neighbour; every output pixel is an exact copy of one native pixel) and the annotations/stamp are drawn as **antialiased vectors at the output resolution**. The saved native crop is never changed. Item 3 below describes the *native (1x)* mode, which is unchanged; see the section at the end for the new modes. Display of annotated screenshots also changed (vector overlay at screen resolution, item 5).
 
 Requirement: screenshots are never upscaled, resampled or smoothed. Findings per item; "already" = true before this audit, "changed" = fixed/added now.
 Tests: `tests/m52_pixel_integrity.rs`, `render::tests::pixels_outside_annotations_are_bit_exact_even_for_noise`, `shots::tests::zoom_filter_selection`.
@@ -43,3 +45,30 @@ Tests: `tests/m52_pixel_integrity.rs`, `render::tests::pixels_outside_annotation
 * 10-bit / HDR sources are converted to 8-bit RGB; non-square-pixel and rotated videos are displayed uncorrected (crops stay native).
 * The nearest/linear decision uses the displayed size; the GPU may still use linear filtering when *minifying* (fine for fit-to-window below 100%).
 * Windows + wine: build and smoke test pass; the nearest-neighbour look was verified on Linux/Xvfb only (same egui_glow code path).
+
+---
+
+# v0.1.3: crisp annotations - replicated pixels + vector overlays
+
+Problem: annotations were rasterised at the crop's native resolution, so on a small crop the stamp/annotations were blocky when the image was enlarged. Rule kept: **image pixels are never interpolated or smoothed.** Only the annotation layer is rendered at a higher resolution.
+
+## Policy
+* `.framestep/shots/<id>.png` (the clean crop) is written once at native resolution and **never upscaled or modified** (test: byte-identical to the decoded frame region, unchanged after exporting).
+* **Export** (`export.rs`, `render::render_export`), Settings > Export:
+  * **Integer fit** (default): output canvas exactly W x H (presets 1920x1080 default, 2560x1440, 3840x2160, or custom); the crop is replicated by the largest **whole-number factor** that fits both dimensions, centred, border colour configurable (default #181818).
+    File name `<id>_x{factor}_{W}x{H}.png|jpg`.
+  * **Fill exactly (uneven pixel blocks)**: non-integer nearest-neighbour scale so the crop fills W x H (aspect kept; border only where aspect ratios differ). Every output pixel is still an exact native pixel (`export::source_index`), no new colours, but blocks differ by one pixel. File name `<id>_fill{scale}_{W}x{H}`.
+  * **Native (1x)**: exactly as before (native size, annotations rasterised at native resolution; byte-identical to the old behaviour - test `native_mode_is_identical_to_the_old_native_render`).
+  * A crop larger than the output (in either dimension) is **never downscaled**: exported at native size (no suffix; UI note "crop larger than output size: exported at native size", PNG ScaleMode records it).
+  * Annotations and the stamp are rendered as antialiased vectors (tiny-skia, Hack font via ab_glyph) through the layout `x' = ox + x*sx`; stroke width and font size are the stored *fractions of the crop's shorter side* multiplied by the scale, so they look identical at every factor (M5.3 rule). The stamp keeps its position inside the crop (top-left by default).
+* **PNG text chunks** (tEXt, ASCII): `Software`, `FrameStep.Scale` (factor, `1` for native, 4-decimals for fill), `FrameStep.ScaleMode` (`native` | `native (crop larger than output size)` | `integer-fit` | `fill-exactly`), `FrameStep.Resampling`
+  (`nearest neighbour (pixel replication, no interpolation)` or `none (native pixels)`), `FrameStep.OutputSize`, `FrameStep.NativeCropSize`, `FrameStep.CanvasOffset` (x,y of the image area), `FrameStep.ImageArea`, `FrameStep.Border`, `FrameStep.Annotations`, `FrameStep.Source` (video file), `FrameStep.Frame`, `FrameStep.SecondAndFrame`, `FrameStep.CropRect`.
+  JPG carries only the file-name suffix (the `image` encoder cannot write comments).
+* **Display** (`ui/shot_view.rs::paint_shot`, `AppState::overlay_tex`): the screenshot editor and the "video + last screenshot" pane draw the *untouched* crop as a texture (nearest-neighbour when magnified, per the M5.2 setting) and the annotations as a transparent overlay rasterised with the **same code** at *physical screen resolution* for the visible area, re-rendered when zoom/pan/edits change - crisp at any zoom, same relative sizes/positions as the export.
+  Tile-grid thumbnails still show the flattened native render downscaled for display only (annotations there are tiny anyway). Selection outlines/handles are egui shapes as before.
+
+## What changed / did not change
+* Changed: default export is now integer-fit 1920x1080 (switch to Native in Settings > Export for the old behaviour); display of annotations; arrow head minimum length removed (heads are 4.5 x stroke width at every scale).
+* Not changed: decode/crop/native PNG pipeline, JPG is lossy, nearest-neighbour display of the image, relative sizes.
+* Tests (`tests/v013_export.rs`, `export::tests`): integer factor selection (portrait, equal, large crops), canvas exactly W x H and centred, image area is **byte-exact NxN replication** for 7 odd crop sizes x 3 output sizes, border plain; annotated export byte-exact outside the annotations (+margin) on >1M checked pixels; fill-exactly pixels all equal the mapped native pixel and use no new colours, block widths differ by at most 1;
+  stroke thickness and stamp height / output shorter side constant across factors; PNG chunks present and correct; filename suffixes; native fallback; batch export. Before/after: `artifacts/screenshots/v013_stamp_before.png` (old behaviour: native export enlarged nearest-neighbour), `v013_stamp_after.png` (new 1920x1080 integer-fit), `v013_stamp_compare.png`, `v013_editor_zoomed.png`.

@@ -5,6 +5,7 @@ use crate::app::{AppState, FocusMode};
 use crate::project::{unix_now, Project};
 use crate::render;
 use crate::shots::{crop_frame, shot_base_name, stamp_for_frame, CropRect, Shot};
+use egui::{vec2, Rect};
 use image::RgbaImage;
 use std::sync::Arc;
 
@@ -123,8 +124,8 @@ impl AppState {
         let project = self.project.clone().ok_or("no project")?;
         let video = self.player.as_ref().map(|p| p.file_name.clone());
         let shots = project.load_shots(if whole_folder { None } else { video.as_deref() });
-        let q = self.settings.export.jpeg_quality;
-        let (done, errors) = crate::project::export_batch(&project, &shots, jpeg, q, dir);
+        let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
+        let (done, errors) = crate::project::export_batch(&project, &shots, &opts, dir);
         if errors.is_empty() { Ok(done.len()) } else { Err(format!("{} exported, {} failed: {}", done.len(), errors.len(), errors[0])) }
     }
 
@@ -171,13 +172,22 @@ impl AppState {
         }
     }
 
-    /// Export one screenshot flattened to `<dir>/<id>.png|jpg`. Returns the written path.
+    /// What an export of screenshot `idx` would do with the current settings.
+    pub fn export_plan(&self, idx: usize) -> crate::export::ExportPlan {
+        let o = crate::export::ExportOptions::from_settings(&self.settings.export);
+        let c = self.shots[idx].meta.crop;
+        crate::export::plan(c.w, c.h, o.mode, o.out_w, o.out_h)
+    }
+
+    /// Export one screenshot flattened (annotations + stamp burned in, scaled per the export settings) to
+    /// `<dir>/<id>[_x4_1920x1080].png|jpg`. Returns the written path.
     pub fn export_shot(&mut self, idx: usize, jpeg: bool, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
         self.flush_dirty();
-        let img = self.flattened(idx).ok_or("cannot load image")?;
-        let bytes = render::encode(&img, jpeg, self.settings.export.jpeg_quality)?;
+        let img = self.ensure_image(idx).ok_or("cannot load image")?;
+        let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
+        let (bytes, suffix, _plan) = crate::export::export_bytes(&img, &self.shots[idx].meta, &opts)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = dir.join(format!("{}.{}", self.shots[idx].meta.id, if jpeg { "jpg" } else { "png" }));
+        let path = dir.join(format!("{}{}.{}", self.shots[idx].meta.id, suffix, if jpeg { "jpg" } else { "png" }));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
         Ok(path)
     }
@@ -261,6 +271,55 @@ impl AppState {
         let t = Self::tex_from(ctx, format!("tile:{}:{}:{}", key.0, key.1, nearest), &small, nearest);
         self.tile_cache.insert(key, (t.clone(), pass));
         Some(t)
+    }
+
+    /// The untouched crop as a texture (no annotations), cached per filter. Annotations are drawn on top
+    /// as a vector overlay at screen resolution (`overlay_tex`).
+    pub fn pristine_tex(&mut self, ctx: &egui::Context, idx: usize, nearest: bool) -> Option<egui::TextureHandle> {
+        let key = (self.shots[idx].meta.id.clone(), u64::MAX, nearest);
+        let pass = ctx.cumulative_pass_nr();
+        if let Some((t, used)) = self.tex_cache.get_mut(&key) {
+            *used = pass;
+            return Some(t.clone());
+        }
+        let img = self.ensure_image(idx)?;
+        let t = Self::tex_from(ctx, format!("pristine:{}:{}", key.0, nearest), &img, nearest);
+        self.tex_cache.insert(key, (t.clone(), pass));
+        Some(t)
+    }
+
+    /// Annotations + stamp rendered as vectors at physical-pixel resolution for the visible part
+    /// (`clip`, points) of an image drawn at `img_rect` (points). Returns the texture and the rect to paint it at.
+    pub fn overlay_tex(&mut self, ctx: &egui::Context, idx: usize, img_rect: egui::Rect, clip: egui::Rect) -> Option<(egui::TextureHandle, egui::Rect)> {
+        let ppp = ctx.pixels_per_point();
+        let clip = clip.intersect(img_rect);
+        if !clip.is_positive() {
+            return None;
+        }
+        let (cw, ch) = (((clip.width() * ppp).round() as u32).max(1), ((clip.height() * ppp).round() as u32).max(1));
+        let c = self.shots[idx].meta.crop;
+        let lay = crate::render::Layout {
+            sx: img_rect.width() * ppp / c.w as f32,
+            sy: img_rect.height() * ppp / c.h as f32,
+            ox: (img_rect.min.x - clip.min.x) * ppp,
+            oy: (img_rect.min.y - clip.min.y) * ppp,
+        };
+        let q = |v: f32| (v * 100.0).round() as i64;
+        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev, cw, ch, q(lay.sx), q(lay.sy), q(lay.ox), q(lay.oy));
+        if let Some((k, tex)) = &self.overlay_cache {
+            if *k == key {
+                return Some((tex.clone(), Rect::from_min_size(clip.min, vec2(cw as f32 / ppp, ch as f32 / ppp))));
+            }
+        }
+        let img = crate::render::render_overlay(&self.shots[idx].meta.annotations, c.w, c.h, &lay, cw, ch);
+        let Some(img) = img else {
+            self.overlay_cache = None;
+            return None;
+        };
+        let ci = egui::ColorImage::from_rgba_unmultiplied([cw as usize, ch as usize], img.as_raw());
+        let tex = ctx.load_texture("annotation-overlay", ci, egui::TextureOptions::NEAREST);
+        self.overlay_cache = Some((key, tex.clone()));
+        Some((tex, Rect::from_min_size(clip.min, vec2(cw as f32 / ppp, ch as f32 / ppp))))
     }
 
     /// Drop textures that were not drawn recently (called once per frame).

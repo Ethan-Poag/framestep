@@ -163,6 +163,7 @@ fn export_settings_folder_format_and_quality() {
     let outdir = tmpdir("exp-out");
     let video = video_in(&vdir, "ntsc2997_opengop.mp4");
     let mut app = app_at(&cfg, Some(&video), 100);
+    app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
     let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
     // default folder
     assert_eq!(app.st.export_dir().unwrap(), framestep::clean_canonical(&vdir).join(".framestep/exports"));

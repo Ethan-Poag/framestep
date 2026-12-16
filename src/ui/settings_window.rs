@@ -1,7 +1,7 @@
 use crate::app::{AppState, FolderTarget, SettingsTab};
 use crate::annotations::{SIZE_MAX, SIZE_MIN};
 use crate::hotkeys::{Action, KeyBinding};
-use crate::settings::{Corner, Settings, Theme};
+use crate::settings::{Corner, ExportMode, OutputPreset, Settings, Theme};
 use egui::Color32;
 
 fn c32(c: [u8; 4]) -> Color32 {
@@ -266,6 +266,32 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
             ui.label("JPG quality");
             ui.add_enabled(e.jpeg, egui::Slider::new(&mut e.jpeg_quality, 40..=100)).on_hover_text("JPG is lossy: pixels change. Use PNG for scientific work.");
             ui.end_row();
+            ui.label("Annotated size");
+            ui.vertical(|ui| {
+                for m in ExportMode::ALL {
+                    ui.radio_value(&mut e.mode, m, m.label());
+                }
+            });
+            ui.end_row();
+            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| ui.label("Output size"));
+            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| {
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("preset").selected_text(e.preset.label()).show_ui(ui, |ui| {
+                        for p in OutputPreset::ALL {
+                            ui.selectable_value(&mut e.preset, p, p.label());
+                        }
+                    });
+                    if e.preset == OutputPreset::Custom {
+                        ui.add(egui::DragValue::new(&mut e.custom_w).range(16..=16384).suffix(" px"));
+                        ui.label("x");
+                        ui.add(egui::DragValue::new(&mut e.custom_h).range(16..=16384).suffix(" px"));
+                    }
+                });
+            });
+            ui.end_row();
+            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| ui.label("Border colour"));
+            ui.add_enabled_ui(e.mode != ExportMode::Native, |ui| color_edit(ui, &mut e.border));
+            ui.end_row();
             ui.label("Export folder");
             ui.horizontal(|ui| {
                 let mut text = e.folder.clone().unwrap_or_default();
@@ -287,6 +313,8 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
     }
     ui.add_space(6.0);
     ui.weak("A relative folder is relative to the video's folder. The format is the one used by the export buttons and hotkey.");
+    ui.add_space(4.0);
+    ui.weak("Image pixels are only ever replicated (nearest neighbour), never smoothed. Integer fit uses the largest whole-number factor that fits the crop inside the output size and centres it on a canvas of exactly that size; fill exactly scales by a non-integer factor, so some pixel blocks are one pixel wider than others. Annotations and the stamp are drawn as crisp vectors at the output resolution. A crop larger than the output size is exported at native size. The untouched native crop is always kept in the .framestep folder.");
 }
 
 fn annotations(ui: &mut egui::Ui, st: &mut AppState) {

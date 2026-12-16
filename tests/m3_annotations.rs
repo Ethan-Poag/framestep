@@ -165,6 +165,7 @@ fn annotations_persist_and_are_still_editable_after_reopen() {
 #[test]
 fn export_flattens_shapes_text_and_stamp_at_expected_pixels() {
     let (mut app, video, idx) = app_with_shot("export");
+    app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
     let st = &mut app.st;
     st.editor.color = RED;
     st.editor.width = 6.0;
@@ -207,6 +208,7 @@ fn batch_export_this_video_and_whole_folder() {
     a.st.capture_crop(CropRect { x: 10, y: 10, w: 100, h: 60 }, 0.0).unwrap();
     drop(a);
     let mut b = open_app(&video_b, 40);
+    b.st.settings.export.mode = framestep::settings::ExportMode::Native;
     b.st.capture_crop(CropRect { x: 0, y: 0, w: 80, h: 40 }, 0.0).unwrap();
     let dir = b.st.project.as_ref().unwrap().exports_dir();
     let n = b.st.export_all(false, false, &dir).unwrap();

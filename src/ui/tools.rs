@@ -148,7 +148,11 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
 
 fn export_section(ui: &mut egui::Ui, st: &mut AppState) {
     ui.label(egui::RichText::new("Export").strong());
-    ui.weak("Flattens annotations and the stamp onto the native-resolution image.");
+    ui.weak("Annotations and the stamp are drawn as vectors; the crop's pixels are only replicated, never smoothed (Settings > Export).");
+    if let Some(i) = st.selected.filter(|&i| i < st.shots.len()) {
+        let plan = st.export_plan(i);
+        ui.label(egui::RichText::new(crate::export::describe(&plan)).small().color(if plan.native_fallback { egui::Color32::from_rgb(255, 200, 90) } else { ui.visuals().weak_text_color() }));
+    }
     ui.horizontal(|ui| {
         ui.selectable_value(&mut st.settings.export.jpeg, false, "PNG");
         ui.selectable_value(&mut st.settings.export.jpeg, true, "JPG (lossy)");

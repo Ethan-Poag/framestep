@@ -303,3 +303,5 @@ file is kept as `settings.json.bad`. Saved ~0.6 s after a change and on exit.
 Folder dialogs run on a helper thread; everything added in M2-M5 runs on the UI thread (rasterising a screenshot is milliseconds).
 
 **M5.3 note:** annotation `width` and text `size` in the shot JSON (version 2) are fractions of the crop's shorter side, not pixels; see docs/RELATIVE_SIZES.md.
+
+**v0.1.3 note:** annotated exports are replicated-pixel (nearest neighbour) canvases with vector annotations at output resolution (`export.rs`, `render::render_export`); the editor draws annotations as a screen-resolution vector overlay (`render::render_overlay`, `AppState::overlay_tex`). See docs/PIXEL_INTEGRITY.md.

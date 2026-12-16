@@ -143,7 +143,7 @@ pub fn unix_now() -> u64 {
 }
 
 /// Flatten and write several screenshots of this project to `dir`. Returns (written, errors).
-pub fn export_batch(project: &Project, shots: &[Shot], jpeg: bool, quality: u8, dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
+pub fn export_batch(project: &Project, shots: &[Shot], opts: &crate::export::ExportOptions, dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
     let mut done = vec![];
     let mut errors = vec![];
     if let Err(e) = std::fs::create_dir_all(dir) {
@@ -152,9 +152,9 @@ pub fn export_batch(project: &Project, shots: &[Shot], jpeg: bool, quality: u8, 
     for s in shots {
         let r = project
             .load_shot_image(&s.id)
-            .and_then(|img| crate::render::encode(&crate::render::render(&img, &s.annotations), jpeg, quality))
-            .and_then(|bytes| {
-                let path = dir.join(format!("{}.{}", s.id, if jpeg { "jpg" } else { "png" }));
+            .and_then(|img| crate::export::export_bytes(&img, s, opts))
+            .and_then(|(bytes, suffix, _plan)| {
+                let path = dir.join(format!("{}{}.{}", s.id, suffix, if opts.jpeg { "jpg" } else { "png" }));
                 std::fs::write(&path, bytes).map(|_| path).map_err(|e| e.to_string())
             });
         match r {

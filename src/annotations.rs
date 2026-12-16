@@ -276,7 +276,7 @@ pub fn dist_to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
 
 /// The two wing end points of an arrow head at `to`; `width_px` is the stroke width in pixels, the head scales with it.
 pub fn arrow_head(from: Pt, to: Pt, width_px: f32) -> [Pt; 2] {
-    let len = (width_px * 4.5).max(5.0);
+    let len = (width_px * 4.5).max(1.0);
     let ang = (from[1] - to[1]).atan2(from[0] - to[0]);
     let spread = 0.45f32;
     let w = |a: f32| [to[0] + len * a.cos(), to[1] + len * a.sin()];

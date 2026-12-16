@@ -106,44 +106,67 @@ fn draw_text(pm: &mut Pixmap, pos: [f32; 2], text: &str, size: f32, color: Rgba,
     }
 }
 
-fn stroke_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgba, width: f32) {
+/// Maps native crop coordinates to canvas pixels: `x' = ox + x*sx`, `y' = oy + y*sy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    pub sx: f32,
+    pub sy: f32,
+    pub ox: f32,
+    pub oy: f32,
+}
+
+impl Layout {
+    pub const IDENTITY: Layout = Layout { sx: 1.0, sy: 1.0, ox: 0.0, oy: 0.0 };
+    fn scale(&self) -> f32 {
+        ((self.sx + self.sy) / 2.0).max(1e-6)
+    }
+    fn transform(&self) -> Transform {
+        Transform::from_row(self.sx, 0.0, 0.0, self.sy, self.ox, self.oy)
+    }
+}
+
+fn stroke_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgba, width: f32, tf: Transform) {
     let mut paint = Paint::default();
     paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
     paint.anti_alias = true;
-    let stroke = Stroke { width: width.max(0.5), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
-    pm.stroke_path(path, &paint, &stroke, Transform::identity(), None);
+    let stroke = Stroke { width: width.max(1e-3), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+    pm.stroke_path(path, &paint, &stroke, tf, None);
 }
 
-fn fill_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgba) {
+fn fill_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgba, tf: Transform) {
     let mut paint = Paint::default();
     paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
     paint.anti_alias = true;
-    pm.fill_path(path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+    pm.fill_path(path, &paint, tiny_skia::FillRule::Winding, tf, None);
 }
 
-fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32) {
-    // stroke width: fraction of the shorter side -> pixels (never thinner than 1 px)
-    let width = (a.width * short).max(1.0);
+/// Draw one shape. Geometry is in native crop coordinates and goes through `lay`; the stroke is
+/// `fraction x native shorter side` scaled by the layout (never thinner than 1 output pixel).
+fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32, lay: &Layout) {
+    let s = lay.scale();
+    let width_out = (a.width * short * s).max(1.0);
+    let width = width_out / s; // in native units (the transform scales it back)
+    let tf = lay.transform();
     let line = |pm: &mut Pixmap, p: [f32; 2], q: [f32; 2]| {
         let mut pb = PathBuilder::new();
         pb.move_to(p[0], p[1]);
         pb.line_to(q[0], q[1]);
         if let Some(path) = pb.finish() {
-            stroke_path(pm, &path, a.color, width);
+            stroke_path(pm, &path, a.color, width, tf);
         }
     };
     match &a.kind {
         Kind::Rect { a: p, b: q } => {
             let (x0, y0, x1, y1) = (p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1]));
             if let Some(r) = tiny_skia::Rect::from_ltrb(x0, y0, x1.max(x0 + 0.01), y1.max(y0 + 0.01)) {
-                stroke_path(pm, &PathBuilder::from_rect(r), a.color, width);
+                stroke_path(pm, &PathBuilder::from_rect(r), a.color, width, tf);
             }
         }
         Kind::Ellipse { a: p, b: q } => {
             let (x0, y0, x1, y1) = (p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1]));
             if let Some(r) = tiny_skia::Rect::from_ltrb(x0, y0, x1.max(x0 + 0.01), y1.max(y0 + 0.01)) {
                 if let Some(path) = PathBuilder::from_oval(r) {
-                    stroke_path(pm, &path, a.color, width);
+                    stroke_path(pm, &path, a.color, width, tf);
                 }
             }
         }
@@ -157,17 +180,17 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32) {
             pb.line_to(w2[0], w2[1]);
             pb.close();
             if let Some(path) = pb.finish() {
-                fill_path(pm, &path, a.color);
-                stroke_path(pm, &path, a.color, width * 0.5);
+                fill_path(pm, &path, a.color, tf);
+                stroke_path(pm, &path, a.color, width * 0.5, tf);
             }
         }
         Kind::Freehand { points } => match points.len() {
             0 => {}
             1 => {
                 let mut pb = PathBuilder::new();
-                pb.push_circle(points[0][0], points[0][1], (width * 0.5).max(0.5));
+                pb.push_circle(points[0][0], points[0][1], (width * 0.5).max(0.5 / s));
                 if let Some(path) = pb.finish() {
-                    fill_path(pm, &path, a.color);
+                    fill_path(pm, &path, a.color, tf);
                 }
             }
             _ => {
@@ -177,7 +200,7 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32) {
                     pb.line_to(p[0], p[1]);
                 }
                 if let Some(path) = pb.finish() {
-                    stroke_path(pm, &path, a.color, width);
+                    stroke_path(pm, &path, a.color, width, tf);
                 }
             }
         },
@@ -185,34 +208,91 @@ fn draw_shape(pm: &mut Pixmap, a: &Annotation, short: f32) {
     }
 }
 
-/// Flatten all *visible* annotations onto a copy of `base`.
+/// Draw all visible annotations of a `native_w x native_h` crop onto `pm` through `lay`.
+fn draw_annotations(pm: &mut Pixmap, anns: &[Annotation], native_w: u32, native_h: u32, lay: &Layout) {
+    let short = native_w.min(native_h).max(1) as f32;
+    let s = lay.scale();
+    for a in anns.iter().filter(|a| a.visible) {
+        match &a.kind {
+            // font size: fraction of the shorter side x layout scale -> output pixels
+            Kind::Text { pos, text, size, bg } => {
+                let p = [lay.ox + pos[0] * lay.sx, lay.oy + pos[1] * lay.sy];
+                draw_text(pm, p, text, (*size * short * s).max(4.0), a.color, *bg)
+            }
+            _ => draw_shape(pm, a, short, lay),
+        }
+    }
+}
+
+fn to_pixmap(img: &RgbaImage) -> Pixmap {
+    let (w, h) = img.dimensions();
+    let mut pm = Pixmap::new(w, h).expect("pixmap");
+    // image straight alpha -> premultiplied (screenshots are opaque, so this is a plain copy)
+    for (i, p) in img.pixels().enumerate() {
+        let a = p.0[3] as u32;
+        let m = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+        pm.pixels_mut()[i] = PremultipliedColorU8::from_rgba(m(p.0[0]), m(p.0[1]), m(p.0[2]), a as u8).unwrap();
+    }
+    pm
+}
+
+fn from_pixmap(pm: &Pixmap) -> RgbaImage {
+    let mut out = RgbaImage::new(pm.width(), pm.height());
+    for (px, p) in out.pixels_mut().zip(pm.pixels()) {
+        let d = p.demultiply();
+        px.0 = [d.red(), d.green(), d.blue(), d.alpha()];
+    }
+    out
+}
+
+/// Flatten all *visible* annotations onto a copy of `base` at its native resolution.
 pub fn render(base: &RgbaImage, anns: &[Annotation]) -> RgbaImage {
     // Nothing to draw: return the pixels untouched (no colour-space or premultiply round trip).
     if !anns.iter().any(|a| a.visible) {
         return base.clone();
     }
     let (w, h) = base.dimensions();
-    let mut pm = Pixmap::new(w, h).expect("pixmap");
-    // image straight alpha -> premultiplied (screenshots are opaque, so this is a plain copy)
-    for (i, p) in base.pixels().enumerate() {
-        let a = p.0[3] as u32;
-        let m = |c: u8| ((c as u32 * a + 127) / 255) as u8;
-        pm.pixels_mut()[i] = PremultipliedColorU8::from_rgba(m(p.0[0]), m(p.0[1]), m(p.0[2]), a as u8).unwrap();
+    let mut pm = to_pixmap(base);
+    draw_annotations(&mut pm, anns, w, h, &Layout::IDENTITY);
+    from_pixmap(&pm)
+}
+
+/// Export render: the crop is placed on a canvas per `plan` by **pixel replication only** (every
+/// output pixel inside the image area is an exact copy of one native pixel), then annotations and
+/// the stamp are drawn as antialiased vectors at output resolution on top.
+pub fn render_export(base: &RgbaImage, anns: &[Annotation], plan: &crate::export::ExportPlan, border: Rgba) -> RgbaImage {
+    use crate::export::source_index;
+    if plan.mode == crate::settings::ExportMode::Native {
+        return render(base, anns);
     }
-    let short = w.min(h).max(1) as f32;
-    for a in anns.iter().filter(|a| a.visible) {
-        match &a.kind {
-            // font size: fraction of the shorter side -> pixels
-            Kind::Text { pos, text, size, bg } => draw_text(&mut pm, *pos, text, (*size * short).max(4.0), a.color, *bg),
-            _ => draw_shape(&mut pm, a, short),
+    let mut canvas = RgbaImage::from_pixel(plan.out_w, plan.out_h, image::Rgba(border));
+    let (cw, ch) = base.dimensions();
+    let xmap: Vec<u32> = (0..plan.img_w).map(|d| source_index(d, plan.img_w, cw)).collect();
+    for dy in 0..plan.img_h {
+        let sy = source_index(dy, plan.img_h, ch);
+        for (dx, &sx) in xmap.iter().enumerate() {
+            canvas.put_pixel(plan.img_x + dx as u32, plan.img_y + dy, *base.get_pixel(sx, sy));
         }
     }
-    let mut out = RgbaImage::new(w, h);
-    for (i, p) in pm.pixels().iter().enumerate() {
-        let d = p.demultiply();
-        out.pixels_mut().nth(i).unwrap().0 = [d.red(), d.green(), d.blue(), d.alpha()];
+    if !anns.iter().any(|a| a.visible) {
+        return canvas;
     }
-    out
+    let (sx, sy) = plan.scale_xy();
+    let lay = Layout { sx, sy, ox: plan.img_x as f32, oy: plan.img_y as f32 };
+    let mut pm = to_pixmap(&canvas);
+    draw_annotations(&mut pm, anns, cw, ch, &lay);
+    from_pixmap(&pm)
+}
+
+/// Transparent canvas with only the annotations, rendered at *screen* resolution for the
+/// editor: `lay` maps native crop coordinates to canvas pixels (zoom/pan included).
+pub fn render_overlay(anns: &[Annotation], native_w: u32, native_h: u32, lay: &Layout, canvas_w: u32, canvas_h: u32) -> Option<RgbaImage> {
+    if canvas_w == 0 || canvas_h == 0 || !anns.iter().any(|a| a.visible) {
+        return None;
+    }
+    let mut pm = Pixmap::new(canvas_w, canvas_h)?;
+    draw_annotations(&mut pm, anns, native_w, native_h, lay);
+    Some(from_pixmap(&pm))
 }
 
 /// Encode as PNG or JPEG (quality 1-100) bytes. JPEG drops alpha.

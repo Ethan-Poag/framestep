@@ -102,6 +102,7 @@ fn screen_rect_to_native_crop_for_several_window_sizes() {
 fn capture_saves_stamped_native_crop_and_reloads() {
     let video = temp_copy("cfr30_gop12_bframes.mp4", "cap30");
     let mut app = open_app(&video, 100); // frame 100 @30fps = 3.333 s -> "3s frame10"
+    app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
     app.st.begin_capture();
     assert_eq!(app.st.capture, CaptureState::Armed);
     assert!(!app.st.player.as_ref().unwrap().is_playing());

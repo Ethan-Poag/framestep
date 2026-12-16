@@ -8,6 +8,7 @@ pub mod app;
 pub mod browser;
 pub mod cli;
 pub mod editor;
+pub mod export;
 pub mod flags;
 pub mod hotkeys;
 pub mod media;

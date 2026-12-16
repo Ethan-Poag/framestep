@@ -93,6 +93,7 @@ fn png_export_without_annotations_is_byte_identical_and_same_size() {
     let video = dir.join("clip.mp4");
     std::fs::copy(testvideo("cfr30_gop12_bframes.mp4"), &video).unwrap();
     let mut app = open_app(&video, 61);
+    app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
     let frame = app.st.player.as_ref().unwrap().shown.clone().unwrap();
     let c = CropRect { x: 21, y: 17, w: 143, h: 87 };
     let idx = app.st.capture_crop(c, 0.0).unwrap();

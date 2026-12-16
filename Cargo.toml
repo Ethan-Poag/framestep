@@ -1,6 +1,6 @@
 [package]
 name = "framestep"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Frame-accurate video player for whale behavior research"
 default-run = "framestep"
@@ -27,6 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tiny-skia = "0.11"
+png = "0.17"
 ab_glyph = "0.2"
 epaint_default_fonts = "0.38"
 

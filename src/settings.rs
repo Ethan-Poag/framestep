@@ -71,6 +71,50 @@ impl Default for StampSettings {
     }
 }
 
+/// How annotated exports are scaled. Image pixels are only ever *replicated* (nearest neighbour), never interpolated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ExportMode {
+    /// Native resolution, exactly the crop's pixels (annotations drawn at native resolution).
+    Native,
+    /// Largest whole-number replication factor at which the crop fits the output size; centred on a W x H canvas.
+    #[default]
+    IntegerFit,
+    /// Non-integer nearest-neighbour scale so the crop fills the output size (uneven pixel blocks).
+    FillExactly,
+}
+
+impl ExportMode {
+    pub const ALL: [ExportMode; 3] = [ExportMode::IntegerFit, ExportMode::FillExactly, ExportMode::Native];
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportMode::Native => "Native (1x, exact crop pixels)",
+            ExportMode::IntegerFit => "Integer fit (whole-number pixel blocks)",
+            ExportMode::FillExactly => "Fill exactly (uneven pixel blocks)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum OutputPreset {
+    #[default]
+    Hd1080,
+    Qhd1440,
+    Uhd2160,
+    Custom,
+}
+
+impl OutputPreset {
+    pub const ALL: [OutputPreset; 4] = [OutputPreset::Hd1080, OutputPreset::Qhd1440, OutputPreset::Uhd2160, OutputPreset::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            OutputPreset::Hd1080 => "1920 x 1080",
+            OutputPreset::Qhd1440 => "2560 x 1440",
+            OutputPreset::Uhd2160 => "3840 x 2160",
+            OutputPreset::Custom => "Custom",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportSettings {
@@ -78,11 +122,29 @@ pub struct ExportSettings {
     pub jpeg_quality: u8,
     /// Export folder; `None` = `<video folder>/.framestep/exports`. A relative path is relative to the video folder.
     pub folder: Option<String>,
+    pub mode: ExportMode,
+    pub preset: OutputPreset,
+    pub custom_w: u32,
+    pub custom_h: u32,
+    /// Colour of the border around the scaled crop on the output canvas.
+    pub border: Rgba,
 }
 
 impl Default for ExportSettings {
     fn default() -> Self {
-        Self { jpeg: false, jpeg_quality: 92, folder: None }
+        Self { jpeg: false, jpeg_quality: 92, folder: None, mode: ExportMode::IntegerFit, preset: OutputPreset::Hd1080, custom_w: 1920, custom_h: 1080, border: [24, 24, 24, 255] }
+    }
+}
+
+impl ExportSettings {
+    /// Output canvas size (W, H) for the non-native modes.
+    pub fn output_size(&self) -> (u32, u32) {
+        match self.preset {
+            OutputPreset::Hd1080 => (1920, 1080),
+            OutputPreset::Qhd1440 => (2560, 1440),
+            OutputPreset::Uhd2160 => (3840, 2160),
+            OutputPreset::Custom => (self.custom_w.clamp(16, 16384), self.custom_h.clamp(16, 16384)),
+        }
     }
 }
 
@@ -239,6 +301,8 @@ impl Settings {
         self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.5, 3.0) } else { 1.0 };
         self.auto_return_secs = if self.auto_return_secs.is_finite() { self.auto_return_secs.clamp(0.0, 3600.0) } else { 20.0 };
         self.export.jpeg_quality = self.export.jpeg_quality.clamp(1, 100);
+        self.export.custom_w = self.export.custom_w.clamp(16, 16384);
+        self.export.custom_h = self.export.custom_h.clamp(16, 16384);
         self.annotation.width = self.annotation.width.clamp(crate::annotations::SIZE_MIN, crate::annotations::SIZE_MAX);
         self.annotation.text_size = self.annotation.text_size.clamp(crate::annotations::SIZE_MIN, crate::annotations::SIZE_MAX);
         self.stamp.font_size = self.stamp.font_size.clamp(0.0, crate::annotations::SIZE_MAX);

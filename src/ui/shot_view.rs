@@ -6,6 +6,16 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub const UV: Rect = Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
 
+/// Draw a screenshot: the untouched pixels (nearest-neighbour when magnified), then the annotations and stamp as
+/// vectors rasterised at *screen* resolution, so they stay crisp at any zoom. Same rasteriser and relative sizes as the export.
+pub fn paint_shot(ui: &mut egui::Ui, st: &mut AppState, idx: usize, tex: &egui::TextureHandle, r: Rect, clip: Rect) {
+    let painter = ui.painter_at(clip);
+    painter.image(tex.id(), r, UV, Color32::WHITE);
+    if let Some((ov, at)) = st.overlay_tex(ui.ctx(), idx, r, clip) {
+        painter.image(ov.id(), at, UV, Color32::WHITE);
+    }
+}
+
 /// Right half of "video + last screenshot".
 pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, Color32::from_gray(40)), egui::StrokeKind::Inside);
@@ -16,8 +26,8 @@ pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
     let r = fit_rect(rect.shrink(6.0), iw as f32, ih as f32);
     let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
-    let Some(tex) = st.composite_tex(ui.ctx(), idx, nearest) else { return };
-    ui.painter().image(tex.id(), r, UV, Color32::WHITE);
+    let Some(tex) = st.pristine_tex(ui.ctx(), idx, nearest) else { return };
+    paint_shot(ui, st, idx, &tex, r, rect);
     let resp = ui.interact(r, ui.make_persistent_id("last-shot"), Sense::click());
     if resp.on_hover_text("Click to open and edit").clicked() {
         st.select_shot(idx);
@@ -54,9 +64,9 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     st.shot_view = view;
     let r = view.image_rect(pane, iw as f32, ih as f32);
     let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
-    let Some(tex) = st.composite_tex(ui.ctx(), idx, nearest) else { return };
+    let Some(tex) = st.pristine_tex(ui.ctx(), idx, nearest) else { return };
     let ts = tex.resolution_vec2();
-    ui.painter_at(pane).image(tex.id(), r, UV, Color32::WHITE);
+    paint_shot(ui, st, idx, &tex, r, pane);
     let scale = r.width() / ts.x;
     canvas(ui, r, pane, scale, st, idx);
     selection_overlay(ui, r, pane, scale, st, idx);

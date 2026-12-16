@@ -87,6 +87,8 @@ pub struct AppState {
     pub tex_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
     pub tile_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
     pub confirm_delete: Option<usize>,
+    /// Last annotation overlay texture (vectors rendered at screen resolution) and the parameters it was rendered for.
+    pub overlay_cache: Option<(OverlayKey, egui::TextureHandle)>,
     pub editor: crate::editor::Editor,
     // ---- flags (M4) ----
     pub flags: crate::flags::Flags,
@@ -110,6 +112,9 @@ pub struct AppState {
     /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
     pub space_pending: Option<bool>,
 }
+
+/// (shot id, revision, canvas w, h, scale x, scale y, offset x, offset y) in hundredths.
+pub type OverlayKey = (String, u64, u32, u32, i64, i64, i64, i64);
 
 pub fn apply_theme(ctx: &egui::Context, t: Theme) {
     ctx.set_theme(match t {
@@ -283,6 +288,7 @@ impl FrameStepApp {
             tex_cache: Default::default(),
             tile_cache: Default::default(),
             confirm_delete: None,
+            overlay_cache: None,
             editor: Default::default(),
             flags: Default::default(),
             flag_editing: None,
@@ -344,6 +350,13 @@ impl FrameStepApp {
                 }
             }
             if pressed {
+                // OS key auto-repeat only makes sense for frame stepping; toggles (F11, Esc, Space, ...) must fire once
+                if repeat {
+                    let a = self.st.settings.hotkeys.action_for(key, m.command, m.shift, m.alt);
+                    if !matches!(a, Some(Action::StepBack | Action::StepForward | Action::StepBack10 | Action::StepForward10)) {
+                        continue;
+                    }
+                }
                 self.st.dispatch_key(key, m.command, m.shift, m.alt);
             }
         }
@@ -382,6 +395,17 @@ impl FrameStepApp {
 
 impl eframe::App for FrameStepApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.run_ui(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_all();
+    }
+}
+
+impl FrameStepApp {
+    /// One UI pass (what `eframe::App::ui` does; separate so tests can drive it with synthetic input).
+    pub fn run_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Background work
         self.st.browser.poll(&ctx);
@@ -476,9 +500,5 @@ impl eframe::App for FrameStepApp {
             DockArea::new(&mut self.dock).style(style).show_inside(ui, &mut Viewer { st: &mut self.st });
         });
         crate::ui::settings_window::show(&ctx, &mut self.st);
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.save_all();
     }
 }
