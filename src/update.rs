@@ -154,8 +154,12 @@ pub fn parse_release(json: &str) -> Result<UpdateInfo, String> {
     let _ = r.prerelease; // the "latest" endpoint never returns pre-releases; if a feed does, the semver rules decide
     let version = r.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
     let find = |pred: &dyn Fn(&str) -> bool| r.assets.iter().find(|a| pred(&a.name)).map(|a| Asset { name: a.name.clone(), url: a.browser_download_url.clone(), size: a.size });
-    let installer = find(&|n| n.starts_with("FrameStep-Setup") && n.ends_with(".exe"));
-    let zip = find(&|n| n.starts_with("FrameStep-Windows") && n.ends_with(".zip"));
+    // Always the VERSIONED assets of this release. The stable `FrameStep-Setup.exe` (for the website's download button) is
+    // ignored here whatever the asset order: the updater must verify exactly the version it announced.
+    let installer_name = format!("FrameStep-Setup-v{version}.exe");
+    let zip_name = format!("FrameStep-Windows-v{version}.zip");
+    let installer = find(&|n| n == installer_name);
+    let zip = find(&|n| n == zip_name);
     let sha_for = |a: &Option<Asset>| a.as_ref().and_then(|a| find(&|n| n == format!("{}.sha256", a.name)));
     let (installer_sha, zip_sha) = (sha_for(&installer), sha_for(&zip));
     Ok(UpdateInfo { page_url: r.html_url.unwrap_or_default(), notes: r.body.unwrap_or_default(), tag: r.tag_name, version, installer, installer_sha, zip, zip_sha })
@@ -399,6 +403,36 @@ mod tests {
         assert!(i.installer.is_some() && i.installer_sha.is_none());
         assert!(parse_release(r#"{"tag_name":"v1","draft":true}"#).is_err());
         assert!(parse_release("<html>rate limited</html>").is_err());
+    }
+
+    #[test]
+    fn updater_uses_the_versioned_installer_not_the_stable_download_name() {
+        let versioned = r#"{"name":"FrameStep-Setup-v0.1.3.exe","browser_download_url":"http://x/versioned.exe","size":1}"#;
+        let versioned_sha = r#"{"name":"FrameStep-Setup-v0.1.3.exe.sha256","browser_download_url":"http://x/versioned.sha","size":1}"#;
+        let stable = r#"{"name":"FrameStep-Setup.exe","browser_download_url":"http://x/stable.exe","size":1}"#;
+        let stable_sha = r#"{"name":"FrameStep-Setup.exe.sha256","browser_download_url":"http://x/stable.sha","size":1}"#;
+        let zip = r#"{"name":"FrameStep-Windows-v0.1.3.zip","browser_download_url":"http://x/z.zip","size":1}"#;
+        // all orders of the assets give the same answer
+        let orders: [&[&str]; 4] = [&[versioned, versioned_sha, stable, stable_sha, zip], &[stable, stable_sha, versioned, versioned_sha, zip], &[stable_sha, stable, versioned_sha, versioned, zip], &[zip, stable, versioned_sha, stable_sha, versioned]];
+        for o in orders {
+            let json = format!(r#"{{"tag_name":"v0.1.3","assets":[{}]}}"#, o.join(","));
+            let i = parse_release(&json).unwrap();
+            assert_eq!(i.installer.as_ref().unwrap().url, "http://x/versioned.exe", "{o:?}");
+            assert_eq!(i.installer_sha.as_ref().unwrap().url, "http://x/versioned.sha");
+            assert_eq!(i.zip.as_ref().unwrap().url, "http://x/z.zip");
+        }
+        // a release that only has the unversioned installer offers no automatic update (nothing to verify against its version)
+        let json = format!(r#"{{"tag_name":"v0.1.3","assets":[{stable},{stable_sha}]}}"#);
+        let i = parse_release(&json).unwrap();
+        assert!(i.installer.is_none() && i.installer_sha.is_none());
+        // an installer of another version attached to the release is not used either
+        let other = r#"{"name":"FrameStep-Setup-v0.1.2.exe","browser_download_url":"http://x/old.exe","size":1}"#;
+        let json = format!(r#"{{"tag_name":"v0.1.3","assets":[{other},{stable}]}}"#);
+        assert!(parse_release(&json).unwrap().installer.is_none());
+        // versioned installer without its own checksum: the stable file's checksum is NOT substituted
+        let json = format!(r#"{{"tag_name":"v0.1.3","assets":[{versioned},{stable_sha}]}}"#);
+        let i = parse_release(&json).unwrap();
+        assert!(i.installer.is_some() && i.installer_sha.is_none());
     }
 
     #[test]

@@ -130,6 +130,8 @@ pub struct AppState {
     /// Layout to restore after a capture that had to switch to the split view.
     pub capture_prev_mode: Option<FocusMode>,
     pub welcome_open: bool,
+    pub about_open: bool,
+    pub about_tab: crate::ui::about::AboutTab,
     pub update_state: crate::state_update::UpdateState,
     pub update_dialog_open: bool,
     pub update_rt: crate::state_update::UpdateRuntime,
@@ -335,6 +337,8 @@ impl FrameStepApp {
             pane_focus: PaneFocus::Video,
             capture_prev_mode: None,
             welcome_open: false,
+            about_open: false,
+            about_tab: Default::default(),
             update_state: Default::default(),
             update_dialog_open: false,
             update_rt: Default::default(),
@@ -545,7 +549,11 @@ impl FrameStepApp {
                     ui.label("Drag panel titles to rearrange the layout.");
                     ui.label("Settings are stored in:");
                     ui.weak(self.st.settings_dir.display().to_string());
-                    ui.label(format!("FrameStep {}", env!("CARGO_PKG_VERSION")));
+                    ui.separator();
+                    if ui.button(format!("About FrameStep {}…", env!("CARGO_PKG_VERSION"))).clicked() {
+                        self.st.about_open = true;
+                        ui.close();
+                    }
                 });
             });
         });
@@ -559,5 +567,6 @@ impl FrameStepApp {
         crate::ui::settings_window::show(&ctx, &mut self.st);
         crate::ui::welcome::show(&ctx, &mut self.st);
         crate::ui::update_dialog::show(&ctx, &mut self.st);
+        crate::ui::about::show(&ctx, &mut self.st);
     }
 }

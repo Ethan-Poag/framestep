@@ -95,6 +95,10 @@ Section "FrameStep" SecMain
 
   File "${STAGE}\framestep.exe"
   File "${STAGE}\*.dll"
+  File "${STAGE}\LICENSE.txt"
+  SetOutPath "$INSTDIR\licenses"
+  File "${STAGE}\licenses\*.*"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; shortcuts (Start Menu + desktop) with the whale icon (embedded in framestep.exe)
@@ -127,6 +131,8 @@ Section "Uninstall"
   Delete "$INSTDIR\framestep.exe"
   Delete "$INSTDIR\*.dll"
   RMDir /r "$INSTDIR\previous"
+  RMDir /r "$INSTDIR\licenses"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\FrameStep.lnk"

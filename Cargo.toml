@@ -3,6 +3,7 @@ name = "framestep"
 version = "0.1.3"
 edition = "2021"
 description = "Frame-accurate video player for whale behavior research"
+license = "MIT"
 default-run = "framestep"
 
 [lib]

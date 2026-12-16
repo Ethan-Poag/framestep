@@ -1,5 +1,6 @@
 //! Dockable panels. Each panel is a `Tab`; `egui_dock` handles drag/drop/resizing.
 
+pub mod about;
 pub mod browser_panel;
 pub mod flags_panel;
 pub mod fullscreen;

@@ -1,0 +1,36 @@
+FFmpeg in the FrameStep Windows download
+========================================
+
+FrameStep (MIT licensed, see LICENSE.txt) uses the FFmpeg libraries to read video and audio. The Windows download contains
+these FFmpeg DLLs, unchanged, next to framestep.exe:
+
+    avcodec-63.dll  avformat-63.dll  avutil-61.dll  avfilter-12.dll  avdevice-63.dll  swscale-10.dll  swresample-7.dll
+
+Which FFmpeg is it?
+  Version:        FFmpeg git "n9.1-36-g6a99270c64-20261215" (36 commits after the 9.1 release, built 2026-12-15)
+  Built by:       the BtbN "FFmpeg-Builds" project, win64 *shared* build (https://github.com/BtbN/FFmpeg-Builds)
+  Configuration:  ... --enable-gpl --enable-version3 --enable-shared --disable-static ... (read from the DLLs; the full
+                  configure line is stored inside avutil-61.dll and is printed by "ffmpeg -buildconf" of the same build)
+
+License of these DLLs
+  This is a **GPL build** (it was configured with --enable-gpl and --enable-version3). The FFmpeg libraries in this build are
+  therefore licensed under the **GNU General Public License, version 3 or later**, and the build additionally contains other
+  libraries (for example x264, x265, libvpx, dav1d, libass, ...) under their own licenses (GPL, LGPL, BSD, MIT, ...).
+  The licenses of FFmpeg itself are:
+      - FFmpeg as a whole: LGPL 2.1 or later, or GPL 2 or later when GPL parts are enabled (GPL 3 with --enable-version3)
+      - the full texts are in this folder: GPL-3.0.txt and LGPL-3.0.txt, and at https://ffmpeg.org/legal.html
+  FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project. FrameStep is not endorsed by the FFmpeg project.
+
+How FrameStep uses it
+  FrameStep loads the FFmpeg DLLs dynamically (shared libraries); the DLLs are separate files that you can replace with another
+  build of the same FFmpeg major versions (avcodec-63 etc.). FrameStep only *decodes* video/audio.
+
+Source code
+  The exact source of the FFmpeg libraries in this download is available from:
+    * FFmpeg source:            https://ffmpeg.org/download.html  (git: https://git.ffmpeg.org/ffmpeg.git , tag n9.1, commit 6a99270c64)
+    * the build recipe, patches and the sources of the bundled third-party libraries (x264, x265, ...):
+                                https://github.com/BtbN/FFmpeg-Builds  (build scripts and release "autobuild-2026-12-15")
+  If you received FrameStep from the FrameStep project and cannot get the source from those places, write to the project
+  (https://github.com/Ethan-Poag/framestep, issue tracker) and the corresponding source will be provided on request.
+
+Texts: GPL-3.0.txt and LGPL-3.0.txt in this folder.

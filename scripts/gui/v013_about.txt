@@ -1,0 +1,8 @@
+# Help > About, then the FFmpeg and Other libraries tabs.
+sleep 7
+focus
+click 96 12
+sleep 0.5
+click 170 179
+sleep 0.8
+shot $OUT.png

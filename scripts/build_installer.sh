@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the Windows release assets in dist/:
-#   FrameStep-Setup-v<ver>.exe (+ .sha256)      NSIS installer (per-user, no admin) - the main asset
+#   FrameStep-Setup-v<ver>.exe (+ .sha256)      NSIS installer (per-user, no admin) - the main asset (what the updater downloads)
+#   FrameStep-Setup.exe (+ .sha256)             identical copy under a stable name for the website's "latest" download link
 #   FrameStep-Windows-v<ver>.zip (+ .sha256)    portable zip (framestep.exe + FFmpeg DLLs)
 # Needs: framestep-win-build / framestep-win-bundle, and makensis (scripts/fetch_nsis.sh installs it user-locally).
 set -euo pipefail
@@ -16,17 +17,25 @@ framestep-win-bundle
 rel=target/x86_64-pc-windows-gnu/release
 rm -rf dist/stage && mkdir -p dist/stage
 cp "$rel/framestep.exe" "$rel"/*.dll dist/stage/
+# licence texts and third-party notices (MIT licence of FrameStep, FFmpeg GPL build notice, Rust crates)
+python3 -I scripts/gen_third_party.py >/dev/null
+mkdir -p dist/stage/licenses && cp licenses/* dist/stage/licenses/
+cp LICENSE dist/stage/LICENSE.txt
 
 out="dist/FrameStep-Setup-v${ver}.exe"
 ( cd installer && "$MAKENSIS" -V2 -DVERSION="$ver" -DSTAGE="../dist/stage" -DOUTFILE="../$out" framestep.nsi )
 
+# stable, unversioned name for the website's "latest download" button (identical copy of the installer)
+cp "$out" dist/FrameStep-Setup.exe
+
 zipname="FrameStep-Windows-v${ver}.zip"
 rm -rf "dist/zip" && mkdir -p "dist/zip/FrameStep"
-cp dist/stage/* "dist/zip/FrameStep/"
+cp -r dist/stage/* "dist/zip/FrameStep/"
 cat > dist/zip/FrameStep/README.txt <<TXT
 FrameStep ${ver} (portable)
 Unzip this folder anywhere and double-click framestep.exe. Keep the .dll files next to it.
 For a normal installation use FrameStep-Setup-v${ver}.exe instead.
+License: MIT (LICENSE.txt). Third-party notices (FFmpeg, Rust libraries): the licenses folder.
 TXT
 rm -f "dist/$zipname"
 ( cd dist/zip && python3 -I - "$zipname" <<'PY'
@@ -37,7 +46,8 @@ with zipfile.ZipFile("../" + sys.argv[1], "w", zipfile.ZIP_DEFLATED, compresslev
             z.write(os.path.join(root, f))
 PY
 )
-( cd dist && sha256sum "FrameStep-Setup-v${ver}.exe" > "FrameStep-Setup-v${ver}.exe.sha256" && sha256sum "$zipname" > "$zipname.sha256" )
+( cd dist && sha256sum "FrameStep-Setup-v${ver}.exe" > "FrameStep-Setup-v${ver}.exe.sha256" && sha256sum "FrameStep-Setup.exe" > "FrameStep-Setup.exe.sha256" && sha256sum "$zipname" > "$zipname.sha256" )
 echo
 ls -la dist/*.exe dist/*.zip dist/*.sha256
+cmp dist/FrameStep-Setup.exe "dist/FrameStep-Setup-v${ver}.exe" && echo "FrameStep-Setup.exe is identical to the versioned installer"
 cat dist/*.sha256

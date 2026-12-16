@@ -29,3 +29,9 @@ The focus window has four modes (Video / Video + last screenshot / Screenshot / 
 ## Build environment
 Development happens in the `framestep-dev` container on the homeserver (`/srv/framestep`). Linux: `cargo build --release`;
 Windows: `framestep-win-build build --release && framestep-win-bundle` (see `BUILDING.md`).
+
+## License
+FrameStep is released under the **MIT License** - Copyright (c) 2026 Ethan Poag (see `LICENSE`).
+
+The Windows download also contains the **FFmpeg** libraries (a GPL build, shared DLLs, unchanged) and uses open-source Rust libraries. Their licenses, the FFmpeg version and where to get the FFmpeg source are in the `licenses` folder
+(`THIRD_PARTY_FFMPEG.txt`, `THIRD_PARTY_CRATES.txt`, `THIRD_PARTY_LICENSE_TEXTS.txt`, `GPL-3.0.txt`, `LGPL-3.0.txt`), installed next to `framestep.exe` and shown under **Help > About**. Regenerate the Rust notices with `scripts/gen_third_party.py`.
