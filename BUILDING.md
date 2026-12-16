@@ -24,3 +24,15 @@ Smoke test under wine (virtual display): `framestep-win-run target/x86_64-pc-win
 The Windows FFmpeg libraries (BtbN win64 shared build, FFmpeg 9.1) are in `/opt/ffmpeg-win64`.
 `framestep-win-build` points ffmpeg-sys-next at them and applies a small clang header shim
 that works around a bindgen error with ffmpeg-sys-next 9.x and MinGW.
+
+## Running / testing
+
+```
+target/release/framestep [--frame N] [video-file | folder]
+scripts/make_testdata.sh                  # generate test videos into testdata/ (git-ignored)
+cargo test --release                      # unit + headless frame-accuracy tests (see docs/M1_VERIFICATION.md)
+scripts/screenshot_linux.sh testdata/cfr30_gop12_bframes.mp4 artifacts/screenshots/x.png 6 50
+scripts/screenshot_wine.sh  testdata/cfr30_gop12_bframes.mp4 artifacts/screenshots/y.png 15 50
+```
+
+Linux builds need the ALSA dev package (`libasound2-dev`) for audio output via cpal.
