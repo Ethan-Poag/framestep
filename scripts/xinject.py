@@ -38,7 +38,7 @@ xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
 
 dpy = x11.XOpenDisplay(None)
 assert dpy, "cannot open display"
-W, H = 1440, 900
+W, H = (int(v) for v in os.environ.get('FS_SCREEN', '1440x900x24').split('x')[:2])
 
 class Attrs(ctypes.Structure):
     _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int),

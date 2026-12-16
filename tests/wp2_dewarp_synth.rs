@@ -69,6 +69,13 @@ fn ripple_is_removed_psnr_ssim_and_epe_improve() {
             e0 += central_epe(&tx, &ty, &zero, &zero);
             e1 += central_epe(&tx, &ty, &ex, &ey);
             assert!(r.max_disp <= p.max_disp + 1e-3, "bounded");
+            if t == 13 && interp == Interp::Nearest {
+                // before/after picture for the docs: original (rippled) | processed | displacement, plus ground truth
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("artifacts/water_dewarp");
+                std::fs::create_dir_all(&dir).unwrap();
+                framestep::dewarp::export::comparison(&frames[t], &r, r.max_disp.max(1.0)).save(dir.join("synthetic_compare.png")).unwrap();
+                gt.save(dir.join("synthetic_ground_truth.png")).unwrap();
+            }
         }
         let n = targets.len() as f64;
         println!(
@@ -219,4 +226,41 @@ fn processing_can_be_cancelled() {
     let cancel = AtomicBool::new(true);
     let (_, k, roi) = gray_for(frames[7].as_raw(), W, H, &p);
     assert!(process_prepared(&frames[7], 7, &win, 7, k, roi, &p, &cancel).is_err());
+}
+
+#[test]
+fn a_moving_object_is_not_dragged_around() {
+    // a bright disc swimming 4 px/frame over a rippled scene: the correction must leave it alone
+    let (_gt, mut frames, _) = sequence(15, 3.0);
+    let draw = |img: &mut RgbaImage, cx: f32, cy: f32| {
+        for y in 0..H {
+            for x in 0..W {
+                if ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() < 26.0 {
+                    img.put_pixel(x, y, Rgba([245, 235, 120, 255]));
+                }
+            }
+        }
+    };
+    for (t, f) in frames.iter_mut().enumerate() {
+        draw(f, 200.0 + 4.0 * t as f32, 150.0);
+    }
+    let centre = (200.0 + 4.0 * 7.0, 150.0);
+    let probe = |r: &framestep::dewarp::DewarpResult| {
+        let mut m = 0.0f32;
+        for dy in -12i32..=12 {
+            for dx in -12i32..=12 {
+                let (a, b) = r.field.at((centre.0 as i32 + dx) as u32, (centre.1 as i32 + dy) as u32);
+                m = m.max((a * a + b * b).sqrt());
+            }
+        }
+        m
+    };
+    let on = process_window(&frames, 7, &Params::default());
+    let off = process_window(&frames, 7, &Params { motion_guard_px: 0.0, ..Params::default() });
+    println!("MOVING OBJECT: max applied shift inside the object: guard on {:.2} px, guard off {:.2} px", probe(&on), probe(&off));
+    assert!(probe(&on) < 1.5, "object protected");
+    // and the ripple elsewhere is still corrected
+    let (gt, _, _) = sequence(1, 3.0);
+    let bg = |im: &RgbaImage| image::imageops::crop_imm(im, 24, 200, 400, 120).to_image();
+    assert!(psnr(&bg(&gt), &bg(&on.corrected)) > psnr(&bg(&gt), &bg(&frames[7])) + 2.0);
 }

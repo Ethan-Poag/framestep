@@ -138,6 +138,8 @@ pub struct AppState {
     pub welcome_tab: WelcomeTab,
     /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
     pub space_pending: Option<bool>,
+    /// Experimental tab (water-ripple dewarp)
+    pub dewarp: crate::state_dewarp::DewarpUi,
 }
 
 /// (shot id, revision, canvas w, h, scale x, scale y, offset x, offset y) in hundredths.
@@ -160,6 +162,8 @@ impl AppState {
             self.check_flags_against_video();
         }
         self.flush_dirty_if_idle(now);
+        self.dewarp_poll();
+        self.dewarp_auto_tick();
         if self.auto_return.expired(now) {
             self.focus_mode = FocusMode::TileGrid;
         }
@@ -344,6 +348,7 @@ impl FrameStepApp {
             update_rt: Default::default(),
             welcome_tab: WelcomeTab::Guide,
             space_pending: None,
+            dewarp: Default::default(),
         };
         st.sync_editor_from_settings();
         st.welcome_open = st.settings.show_welcome;
@@ -529,6 +534,10 @@ impl FrameStepApp {
                         self.dock = default_layout();
                         ui.close();
                     }
+                    if !self.dock.iter_all_tabs().any(|(_, t)| *t == Tab::Experimental) && ui.button("Show Experimental tab").clicked() {
+                        self.dock.push_to_focused_leaf(Tab::Experimental);
+                        ui.close();
+                    }
                 });
                 ui.menu_button("Help", |ui| {
                     let tip = self.st.tip("How to use FrameStep (welcome guide)…", Action::ShowHelp);
@@ -568,5 +577,6 @@ impl FrameStepApp {
         crate::ui::welcome::show(&ctx, &mut self.st);
         crate::ui::update_dialog::show(&ctx, &mut self.st);
         crate::ui::about::show(&ctx, &mut self.st);
+        crate::ui::experimental::show_window(&ctx, &mut self.st);
     }
 }

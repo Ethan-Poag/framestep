@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod browser_panel;
+pub mod experimental;
 pub mod flags_panel;
 pub mod fullscreen;
 pub mod focus;
@@ -24,6 +25,8 @@ pub enum Tab {
     Tools,
     Flags,
     Timeline,
+    /// Experimental water-ripple dewarp (added in 0.1.5; old saved layouts may not have it).
+    Experimental,
 }
 
 impl Tab {
@@ -34,6 +37,7 @@ impl Tab {
             Tab::Tools => "Annotation tools",
             Tab::Flags => "Flags",
             Tab::Timeline => "Timeline",
+            Tab::Experimental => "Experimental",
         }
     }
 }
@@ -44,7 +48,7 @@ pub fn default_layout() -> DockState<Tab> {
     let surface = dock.main_surface_mut();
     let [centre, _timeline] = surface.split_below(NodeIndex::root(), 0.80, vec![Tab::Timeline]);
     let [centre, _browser] = surface.split_left(centre, 0.22, vec![Tab::Browser]);
-    let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools, Tab::Flags]);
+    let [_centre, _tools] = surface.split_right(centre, 0.76, vec![Tab::Tools, Tab::Flags, Tab::Experimental]);
     dock
 }
 
@@ -76,7 +80,9 @@ pub fn layout_to_json(d: &DockState<Tab>) -> Option<serde_json::Value> {
 pub fn layout_is_valid(d: &DockState<Tab>) -> bool {
     let mut tabs: Vec<Tab> = d.iter_all_tabs().map(|(_, t)| *t).collect();
     tabs.sort_by_key(|t| *t as u8);
+    // layouts saved before the Experimental tab existed stay valid (the View menu can add the tab)
     tabs == vec![Tab::Browser, Tab::Focus, Tab::Tools, Tab::Flags, Tab::Timeline]
+        || tabs == vec![Tab::Browser, Tab::Focus, Tab::Tools, Tab::Flags, Tab::Timeline, Tab::Experimental]
 }
 
 pub struct Viewer<'a> {
@@ -101,6 +107,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Tools => tools::show(ui, self.st),
             Tab::Flags => flags_panel::show(ui, self.st),
             Tab::Timeline => timeline::show(ui, self.st),
+            Tab::Experimental => experimental::show(ui, self.st),
         }
     }
 

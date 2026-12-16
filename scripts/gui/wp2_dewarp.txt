@@ -1,0 +1,30 @@
+# WP-2: Experimental tab scenario (1920x1080). Expects the stingray clip at frame 160.
+sleep 6
+focus
+click 1790 37
+sleep 1
+shot $OUT_wp2_tab.png
+click 1592 713
+sleep 0.3
+click 1680 737
+key Right shift
+key Right shift
+sleep 0.5
+click 1829 737
+sleep 0.5
+click 1767 791
+sleep 9
+shot $OUT_wp2_progress.png
+sleep 40
+click 1650 848
+sleep 2
+shot $OUT_wp2_compare.png
+scroll 1740 700 -12
+sleep 1
+shot $OUT_wp2_exportpanel.png
+click 1696 528
+sleep 5
+shot $OUT_wp2_export_done.png
+click 1650 797
+sleep 10
+shot $OUT_wp2_video_done.png

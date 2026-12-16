@@ -19,6 +19,7 @@ pub mod project;
 pub mod render;
 pub mod settings;
 pub mod shots;
+pub mod state_dewarp;
 pub mod state_flags;
 pub mod state_update;
 pub mod state_view;

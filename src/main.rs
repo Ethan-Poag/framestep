@@ -21,9 +21,14 @@ fn main() -> eframe::Result {
         }
     };
     framestep::media::init();
+    // FRAMESTEP_WINDOW_SIZE=WxH overrides the start size (used for 1920x1080 test screenshots)
+    let win = std::env::var("FRAMESTEP_WINDOW_SIZE").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])
+    }).unwrap_or([1360.0, 820.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1360.0, 820.0])
+            .with_inner_size(win)
             .with_min_inner_size([760.0, 480.0])
             .with_title("FrameStep")
             .with_icon(window_icon()),

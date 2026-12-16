@@ -77,6 +77,15 @@ pub struct Params {
     pub flow_max_dim: u32,
     /// Align window frames by a global translation before building the reference (drone motion).
     pub align_global: bool,
+    /// Moving-object protection (full-resolution px, 0 = off): where the displacement of the window
+    /// frames drifts steadily in time by more than this over half the window (real motion, not
+    /// zero-mean ripple), the correction is faded out so animals are not dragged around.
+    #[serde(default = "default_guard")]
+    pub motion_guard_px: f32,
+}
+
+fn default_guard() -> f32 {
+    3.0
 }
 
 impl Default for Params {
@@ -92,6 +101,7 @@ impl Default for Params {
             interp: Interp::Nearest,
             flow_max_dim: 640,
             align_global: false,
+            motion_guard_px: 3.0,
         }
     }
 }
@@ -104,6 +114,7 @@ impl Params {
         self.max_disp = self.max_disp.clamp(0.0, 64.0);
         self.smoothness = self.smoothness.clamp(0.0, 1.0);
         self.flow_max_dim = self.flow_max_dim.clamp(160, 2048);
+        self.motion_guard_px = self.motion_guard_px.clamp(0.0, 20.0);
         self
     }
 

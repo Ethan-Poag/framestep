@@ -10,4 +10,4 @@ export FRAMESTEP_CONFIG_DIR="${FRAMESTEP_CONFIG_DIR:-$(mktemp -d /tmp/fs_cfg.XXX
 if [ ! -e "$FRAMESTEP_CONFIG_DIR/settings.json" ]; then mkdir -p "$FRAMESTEP_CONFIG_DIR"; echo '{"show_welcome": false, "after_capture": "OpenScreenshot"}' > "$FRAMESTEP_CONFIG_DIR/settings.json"; fi
 export WINEDEBUG=-all WINEPREFIX="${WINEPREFIX:-/work/.wine}"
 if [ "$plat" = wine ]; then cmd=(wine target/x86_64-pc-windows-gnu/release/framestep.exe); else cmd=(target/release/framestep); fi
-exec xvfb-run -a -s "-screen 0 1440x900x24" python3 -I scripts/xinject.py "$steps" -- "${cmd[@]}" "$@"
+exec xvfb-run -a -s "-screen 0 ${FS_SCREEN:-1440x900x24}" python3 -I scripts/xinject.py "$steps" -- "${cmd[@]}" "$@"

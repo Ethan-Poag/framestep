@@ -22,11 +22,12 @@ pub fn flow_params(p: &Params) -> FlowParams {
 
 /// Estimate the (unlimited) registration field of window frame `center` against the temporal
 /// reference of the whole window. `win` are estimation-resolution gray frames.
-pub fn estimate_field(win: &[Arc<Gray>], center: usize, p: &Params, cancel: &AtomicBool) -> Result<Field, Cancelled> {
+/// Returns the raw field and, if the motion guard is active, a per-pixel weight (0..1, in `dx`).
+pub fn estimate_field(win: &[Arc<Gray>], center: usize, p: &Params, k: usize, cancel: &AtomicBool) -> Result<(Field, Option<Field>), Cancelled> {
     let fp = flow_params(p);
     let ctr = &win[center];
     if win.len() == 1 {
-        return Ok(Field::zeros(ctr.w, ctr.h));
+        return Ok((Field::zeros(ctr.w, ctr.h), None));
     }
     // 1. global translation alignment of the window frames to the centre frame (estimation copies only)
     let aligned: Vec<Gray> = if p.align_global {
@@ -44,6 +45,7 @@ pub fn estimate_field(win: &[Arc<Gray>], center: usize, p: &Params, cancel: &Ato
     //    used by the final (full estimation resolution) flow is rebuilt from the full-res frames.
     let use_coarse = p.reference == RefMethod::IterativeRegisteredMean && ctr.w.min(ctr.h) >= 120;
     let mut mean_disp: Option<Field> = None;
+    let mut weight: Option<Field> = None;
     let reference = match p.reference {
         RefMethod::TemporalMedian => Gray::median_of(&aligned),
         RefMethod::TemporalMean => Gray::mean_of(&aligned),
@@ -70,6 +72,28 @@ pub fn estimate_field(win: &[Arc<Gray>], center: usize, p: &Params, cancel: &Ato
             let inv = 1.0 / fields.len() as f32;
             m.dx.iter_mut().for_each(|v| *v *= inv);
             m.dy.iter_mut().for_each(|v| *v *= inv);
+            if p.motion_guard_px > 0.0 && fields.len() >= 3 {
+                // per-pixel linear trend of the displacement over the window: real motion drifts
+                // steadily, ripple is zero-mean. extent = |slope| * half window (full-res px)
+                let c = center as f32;
+                let sxx: f32 = (0..fields.len()).map(|i| (i as f32 - c).powi(2)).sum();
+                let half = (fields.len() - 1) as f32 / 2.0;
+                let scale = k as f32 * if use_coarse { 2.0 } else { 1.0 };
+                let mut wf = Field::zeros(m.w, m.h);
+                for j in 0..m.dx.len() {
+                    let (mut bx, mut by) = (0.0f32, 0.0f32);
+                    for (i, f) in fields.iter().enumerate() {
+                        let t = i as f32 - c;
+                        bx += t * (f.dx[j] - m.dx[j]);
+                        by += t * (f.dy[j] - m.dy[j]);
+                    }
+                    let ext = ((bx * bx + by * by).sqrt() / sxx.max(1e-6)) * half * scale;
+                    let r = ext / p.motion_guard_px;
+                    wf.dx[j] = 1.0 / (1.0 + r * r * r * r);
+                }
+                let wf = if use_coarse { wf.resized(ctr.w, ctr.h, 1.0) } else { wf };
+                weight = Some(wf);
+            }
             if use_coarse {
                 let up = |f: &Field| f.resized(ctr.w, ctr.h, ctr.w as f32 / f.w as f32);
                 let warped: Vec<Gray> = aligned.iter().zip(&fields).map(|(g, f)| {
@@ -94,12 +118,24 @@ pub fn estimate_field(win: &[Arc<Gray>], center: usize, p: &Params, cancel: &Ato
             f.dy[i] -= m.dy[i];
         }
     }
-    Ok(f)
+    Ok((f, weight))
 }
 
 /// Turn a raw estimated field into the field that is applied: smoothing, strength, bound, ROI taper.
-pub fn finalize_field(mut f: Field, p: &Params, k: usize, roi: [u32; 4], fw: u32, fh: u32) -> Field {
+pub fn finalize_field(mut f: Field, weight: Option<Field>, p: &Params, k: usize, roi: [u32; 4], fw: u32, fh: u32) -> Field {
+    // A ripple correction must not translate the whole picture (that would be stabilisation /
+    // following camera or animal motion): remove the mean displacement of the region.
+    let (mx, my) = f.mean();
+    f.dx.iter_mut().for_each(|v| *v -= mx);
+    f.dy.iter_mut().for_each(|v| *v -= my);
     f.smooth(0.6 + 2.0 * p.smoothness);
+    if let Some(mut wf) = weight {
+        wf.smooth(1.5);
+        for i in 0..f.dx.len() {
+            f.dx[i] *= wf.dx[i];
+            f.dy[i] *= wf.dx[i];
+        }
+    }
     let kf = k as f32;
     let s = p.strength;
     f.dx.iter_mut().for_each(|v| *v *= s);
@@ -183,8 +219,8 @@ pub fn remap(src: &RgbaImage, map: &FieldMap, interp: Interp) -> RgbaImage {
 pub fn process_prepared(frame: &RgbaImage, frame_index: usize, win: &[Arc<Gray>], center: usize, k: usize, roi: [u32; 4], p: &Params, cancel: &AtomicBool) -> Result<DewarpResult, Cancelled> {
     let t0 = std::time::Instant::now();
     let (fw, fh) = (frame.width(), frame.height());
-    let raw = estimate_field(win, center, p, cancel)?;
-    let field = finalize_field(raw, p, k, roi, fw, fh);
+    let (raw, weight) = estimate_field(win, center, p, k, cancel)?;
+    let field = finalize_field(raw, weight, p, k, roi, fw, fh);
     let map = FieldMap { field, k, roi, full_w: fw, full_h: fh };
     let corrected = remap(frame, &map, p.interp);
     let (mean_disp, max_disp) = map.stats();

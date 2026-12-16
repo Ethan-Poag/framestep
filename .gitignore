@@ -11,6 +11,9 @@ secrets/
 .claude/settings.local.json
 .DS_Store
 Thumbs.db
-testdata/
+testdata/*
+!testdata/water/
+testdata/water/*
+!testdata/water/SOURCES.md
 artifacts/
 dist/

@@ -1,0 +1,7 @@
+sleep 6
+focus
+click 1790 37
+sleep 1
+click 1592 713
+sleep 0.5
+shot $OUT_probe.png
