@@ -251,8 +251,14 @@ impl Default for Settings {
     }
 }
 
-/// Settings format version. 2 = relative sizes (see docs/RELATIVE_SIZES.md); 1 stored pixels.
-pub const SETTINGS_VERSION: u32 = 2;
+/// Settings format version. 3 = v0.2.0 size-3 text defaults (one-time migration of the old
+/// default text size 6.0 -> 3.0); 2 = relative sizes (see docs/RELATIVE_SIZES.md); 1 stored pixels.
+/// A file without a `version` field deserializes as the current version (struct-level
+/// `#[serde(default)]`) and is therefore never migrated; v0.1.x always wrote `version`.
+pub const SETTINGS_VERSION: u32 = 3;
+
+/// Default `annotation.text_size` of settings format version 2 (v0.1.x).
+pub const V2_DEFAULT_TEXT_SIZE: f32 = 6.0;
 
 /// Reference crop shorter side (px) used to convert old pixel values in version-1 settings files.
 pub const V1_REFERENCE_SHORT: f32 = 300.0;
@@ -289,9 +295,17 @@ impl Settings {
         match serde_json::from_slice::<Settings>(&bytes) {
             Ok(mut s) => {
                 if s.version < SETTINGS_VERSION {
-                    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-                    let _ = std::fs::copy(&path, path.with_extension("json.v1.bak"));
-                    s.migrate_v1(&raw);
+                    if s.version < 2 {
+                        let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                        let _ = std::fs::copy(&path, path.with_extension("json.v1.bak"));
+                        s.migrate_v1(&raw);
+                    } else {
+                        let bak = path.with_extension("json.v2.bak");
+                        if !bak.exists() {
+                            let _ = std::fs::copy(&path, bak);
+                        }
+                    }
+                    s.migrate_v2_to_v3();
                     let _ = s.save_to(dir);
                 }
                 s.sanitize();
@@ -337,6 +351,16 @@ impl Settings {
         }
         if let Some(px) = raw.pointer("/stamp/margin").and_then(|v| v.as_f64()) {
             self.stamp.margin = (px as f32 / r * 100.0).clamp(0.0, 20.0);
+        }
+        self.version = SETTINGS_VERSION;
+    }
+
+    /// v2 -> v3: the old default text size 6.0 becomes the new default 3.0; any other value was a
+    /// deliberate choice. `stamp.font_size` 0.0 (automatic) needs no change: automatic is now 3 %.
+    /// Also applied to the converted values of version-1 files.
+    pub fn migrate_v2_to_v3(&mut self) {
+        if (self.annotation.text_size - V2_DEFAULT_TEXT_SIZE).abs() < 1e-4 {
+            self.annotation.text_size = crate::annotations::DEFAULT_TEXT_SIZE;
         }
         self.version = SETTINGS_VERSION;
     }

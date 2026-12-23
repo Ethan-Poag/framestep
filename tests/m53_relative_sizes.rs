@@ -228,7 +228,7 @@ fn old_settings_with_pixel_values_are_migrated() {
     assert_eq!(s.stamp.corner, framestep::settings::Corner::TopRight, "non-size fields kept");
     // file re-saved in the new version with a backup of the old one
     let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(Settings::path_in(&dir)).unwrap()).unwrap();
-    assert_eq!(disk["version"], 2);
+    assert_eq!(disk["version"], SETTINGS_VERSION);
     assert!(dir.join("settings.v1.bak").exists() || dir.join("settings.json.v1.bak").exists());
     // fields absent in the old file keep the new-unit defaults, automatic stamp size stays automatic
     std::fs::write(Settings::path_in(&dir), r#"{"version":1,"stamp":{"font_size":0.0}}"#).unwrap();
