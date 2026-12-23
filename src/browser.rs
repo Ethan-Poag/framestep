@@ -18,11 +18,55 @@ pub enum ThumbState {
     Failed(String),
 }
 
+/// Video extensions the browser, the file dialog and drag-and-drop accept (lower case, no dot). A superset of
+/// mp4, mov, mkv, avi, webm, m4v, mts, m2ts, ts, wmv, flv, mpg, mpeg, 3gp, ogv.
+pub use crate::VIDEO_EXTENSIONS as VIDEO_EXTS;
+
 pub struct VideoEntry {
+    /// The video file. For a project tile this is the video inside the project folder.
     pub path: PathBuf,
     pub name: String,
     pub size: u64,
     pub thumb: ThumbState,
+    /// This tile stands for a FrameStep project folder (`<stem>/framestep.json` + the video).
+    pub is_project: bool,
+    pub project_dir: Option<PathBuf>,
+}
+
+/// Result of listing a folder (no thumbnails yet). Listing never changes anything on disk.
+pub struct FolderListing {
+    pub subdirs: Vec<PathBuf>,
+    pub videos: Vec<VideoEntry>,
+}
+
+/// List `dir`: plain sub-folders, loose videos, and sub-folders that are FrameStep projects (listed as the
+/// video they hold, with `is_project`). Browsing never moves or creates anything.
+pub fn scan_folder(dir: &Path) -> std::io::Result<FolderListing> {
+    let mut subdirs = vec![];
+    let mut videos = vec![];
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue; // hides .framestep and other dot folders/files
+        }
+        let Ok(meta) = e.metadata().or_else(|_| std::fs::metadata(&p)) else { continue };
+        if meta.is_dir() {
+            match crate::project::detect_project_dir(&p) {
+                Some((pdir, video)) => {
+                    let vname = video.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(name);
+                    let size = std::fs::metadata(&video).map(|m| m.len()).unwrap_or(0);
+                    videos.push(VideoEntry { path: video, name: vname, size, thumb: ThumbState::Pending, is_project: true, project_dir: Some(pdir) });
+                }
+                None => subdirs.push(p),
+            }
+        } else if is_video_path(&p) {
+            videos.push(VideoEntry { path: p, name, size: meta.len(), thumb: ThumbState::Pending, is_project: false, project_dir: None });
+        }
+    }
+    subdirs.sort_by_key(|p| p.file_name().map(|n| n.to_ascii_lowercase()));
+    videos.sort_by_key(|v| v.name.to_lowercase());
+    Ok(FolderListing { subdirs, videos })
 }
 
 struct Job {
@@ -88,23 +132,10 @@ impl FolderBrowser {
         self.subdirs.clear();
         self.videos.clear();
         self.error = None;
-        match std::fs::read_dir(&dir) {
-            Ok(rd) => {
-                for e in rd.flatten() {
-                    let p = e.path();
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if name.starts_with('.') {
-                        continue; // hides .framestep and other dot folders/files
-                    }
-                    let Ok(meta) = e.metadata().or_else(|_| std::fs::metadata(&p)) else { continue };
-                    if meta.is_dir() {
-                        self.subdirs.push(p);
-                    } else if is_video_path(&p) {
-                        self.videos.push(VideoEntry { path: p, name, size: meta.len(), thumb: ThumbState::Pending });
-                    }
-                }
-                self.subdirs.sort_by_key(|p| p.file_name().map(|n| n.to_ascii_lowercase()));
-                self.videos.sort_by_key(|v| v.name.to_lowercase());
+        match scan_folder(&dir) {
+            Ok(l) => {
+                self.subdirs = l.subdirs;
+                self.videos = l.videos;
                 let mut q = self.queue.jobs.lock().unwrap();
                 for v in &self.videos {
                     q.push_back(Job { generation: gen, path: v.path.clone() });

@@ -10,16 +10,9 @@ impl AppState {
         self.settings.hotkeys.tip(text, a)
     }
 
-    fn editing_shot(&self) -> Option<usize> {
-        if self.focus_mode == FocusMode::ScreenshotOnly {
-            self.selected.filter(|&i| i < self.shots.len())
-        } else {
-            None
-        }
-    }
-
     pub fn set_focus_mode(&mut self, m: FocusMode) {
         self.capture_prev_mode = None; // an explicit choice wins over restoring the old layout
+        self.commit_inline_edit();
         self.focus_mode = m;
         self.pane_focus = crate::app::PaneFocus::Video;
         self.auto_return.cancel();
@@ -117,7 +110,11 @@ impl AppState {
             Action::Capture => self.begin_capture(),
             Action::Cancel => {
                 // Esc: cancel a running capture first, then leave full screen, then close settings, else deselect
-                if self.capture == CaptureState::Armed {
+                if self.move_confirm.is_some() {
+                    self.cancel_move_confirm();
+                } else if self.move_failure.is_some() {
+                    self.cancel_move_failure();
+                } else if self.capture == CaptureState::Armed {
                     self.cancel_capture();
                 } else if self.fullscreen {
                     self.exit_fullscreen();
@@ -143,20 +140,22 @@ impl AppState {
                 self.prev_flag();
             }
             Action::Undo => {
-                if let Some(i) = self.editing_shot() {
-                    self.undo(i);
+                if let Some(t) = self.edit_target() {
+                    self.undo(t);
                 }
             }
             Action::Redo => {
-                if let Some(i) = self.editing_shot() {
-                    self.redo(i);
+                if let Some(t) = self.edit_target() {
+                    self.redo(t);
                 }
             }
             Action::DeleteSelected => {
-                if let Some(i) = self.editing_shot() {
-                    self.delete_selected(i);
+                if let Some(t) = self.edit_target() {
+                    self.delete_selected(t);
                 }
             }
+            Action::OpenVideo => self.open_video_dialog(),
+            Action::OpenFolder => self.pick_folder(),
             Action::ViewVideo => self.set_focus_mode(FocusMode::VideoOnly),
             Action::ViewVideoShot => self.set_focus_mode(FocusMode::VideoAndShot),
             Action::ViewShot => self.set_focus_mode(FocusMode::ScreenshotOnly),
@@ -188,6 +187,10 @@ impl AppState {
 
     /// Export folder for the open video according to the settings.
     pub fn export_dir(&self) -> Option<std::path::PathBuf> {
-        self.project.as_ref().map(|p| self.settings.export_dir(&p.folder))
+        self.project.as_ref().map(|p| {
+            let custom = self.settings.export.folder.as_deref().map(str::trim).map(|f| !f.is_empty()).unwrap_or(false);
+            // v0.2: beside the virgin PNGs unless the user picked another folder
+            if p.is_project_layout() && !custom { p.default_export_dir() } else { self.settings.export_dir(&p.folder) }
+        })
     }
 }

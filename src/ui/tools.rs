@@ -1,6 +1,6 @@
 use crate::annotations::{stroke_frac, stroke_size, text_frac, text_size_units, Kind, Role, SIZE_MAX, SIZE_MIN};
-use crate::app::{AppState, FocusMode};
-use crate::editor::Tool;
+use crate::app::AppState;
+use crate::editor::{EditTarget, Tool};
 
 pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -10,30 +10,28 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     });
 }
 
-fn editing_idx(st: &AppState) -> Option<usize> {
-    if st.focus_mode != FocusMode::ScreenshotOnly {
-        return None;
-    }
-    st.selected.filter(|&i| i < st.shots.len())
-}
-
 fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new("Annotation tools").strong());
-    let idx = editing_idx(st);
-    if idx.is_none() {
-        ui.weak("Open a screenshot (Screenshot mode or click a tile) to annotate it.");
+    let target = st.tool_target();
+    match target {
+        None => {
+            ui.weak("Open a screenshot (Screenshot mode or click a tile) - or pause the video - to annotate it.");
+        }
+        Some(EditTarget::VideoFrame(f)) => {
+            ui.weak(format!("Annotating video frame {f}. Annotations stay with the project; screenshots start blank."));
+        }
+        Some(EditTarget::Shot(_)) => {}
     }
-    ui.add_enabled_ui(idx.is_some(), |ui| {
+    ui.add_enabled_ui(target.is_some(), |ui| {
         for t in Tool::ALL {
             let hint = match t {
                 Tool::Select => "Click an object to select it, drag to move, drag handles to resize",
-                Tool::Text => "Click on the image to place text",
+                Tool::Text => "Click on the image to place text and type right there (Esc or Ctrl+Enter to finish)",
                 _ => "Drag on the image to draw",
             };
             if ui.add_sized([ui.available_width(), 26.0], egui::Button::new(t.label()).selected(st.editor.tool == t)).on_hover_text(hint).clicked() {
-                st.editor.tool = t;
-                st.auto_return.cancel();
+                st.select_tool(t);
             }
         }
         ui.add_space(6.0);
@@ -49,25 +47,25 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
         ui.add(egui::Slider::new(&mut st.editor.text_size, SIZE_MIN..=SIZE_MAX).text("Text size"));
     });
     st.sync_settings_from_editor();
-    let Some(idx) = idx else { return };
+    let Some(t) = target else { return };
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
-            st.undo(idx);
+        if ui.add_enabled(st.can_undo(t), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
+            st.undo(t);
         }
-        if ui.add_enabled(st.can_redo(idx), egui::Button::new("Redo")).on_hover_text(st.tip("Redo", crate::hotkeys::Action::Redo)).clicked() {
-            st.redo(idx);
+        if ui.add_enabled(st.can_redo(t), egui::Button::new("Redo")).on_hover_text(st.tip("Redo", crate::hotkeys::Action::Redo)).clicked() {
+            st.redo(t);
         }
     });
 
-    selected_section(ui, st, idx);
-    objects_section(ui, st, idx);
+    selected_section(ui, st, t);
+    objects_section(ui, st, t);
 }
 
-fn objects_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
+fn objects_section(ui: &mut egui::Ui, st: &mut AppState, t: EditTarget) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new("Objects").strong());
-    let items: Vec<(u32, String, bool)> = st.shots[idx].meta.annotations.iter().map(|a| (a.id, a.label(), a.visible)).collect();
+    let items: Vec<(u32, String, bool)> = st.anns_of(t).iter().map(|a| (a.id, a.label(), a.visible)).collect();
     for (id, label, visible) in items.iter().rev() {
         let sel = st.editor.selected == Some(*id);
         let text = if *visible { egui::RichText::new(label) } else { egui::RichText::new(format!("{label} (hidden)")).weak() };
@@ -80,32 +78,32 @@ fn objects_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
 
 }
 
-fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
-    let Some(i) = st.selected_ann_index(idx) else { return };
+fn selected_section(ui: &mut egui::Ui, st: &mut AppState, t: EditTarget) {
+    let Some(i) = st.selected_ann_index(t) else { return };
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Selected object").strong());
-    let a = st.shots[idx].meta.annotations[i].clone();
+    let a = st.anns_of(t)[i].clone();
     let mut visible = a.visible;
     if ui.checkbox(&mut visible, if a.role == Role::Stamp { "Show stamp" } else { "Visible" }).changed() {
-        st.set_selected(idx, "visible", |a| a.visible = visible);
+        st.set_selected(t, "visible", |a| a.visible = visible);
     }
     let mut c = egui::Color32::from_rgba_unmultiplied(a.color[0], a.color[1], a.color[2], a.color[3]);
     ui.horizontal(|ui| {
         ui.label("Colour");
         if ui.color_edit_button_srgba(&mut c).changed() {
             let rgba = c.to_srgba_unmultiplied();
-            st.set_selected(idx, "color", |a| a.color = rgba);
+            st.set_selected(t, "color", |a| a.color = rgba);
         }
     });
     if !matches!(a.kind, Kind::Text { .. }) {
         let mut w = stroke_size(a.width);
         if ui.add(egui::Slider::new(&mut w, SIZE_MIN..=SIZE_MAX).text("Stroke")).changed() {
-            st.set_selected(idx, "width", |a| a.width = stroke_frac(w));
+            st.set_selected(t, "width", |a| a.width = stroke_frac(w));
         }
     }
     if let Kind::Text { text, size, bg, .. } = &a.kind {
-        let mut t = text.clone();
-        let r = ui.add(egui::TextEdit::multiline(&mut t).desired_rows(2).desired_width(f32::INFINITY));
+        let mut txt = text.clone();
+        let r = ui.add(egui::TextEdit::multiline(&mut txt).desired_rows(2).desired_width(f32::INFINITY));
         if st.editor.focus_text {
             // A TextEdit gives up focus on a click elsewhere, and the click that created the text
             // completes on mouse release - so wait until the button is up.
@@ -118,15 +116,20 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
             }
         }
         if r.changed() {
-            st.set_selected(idx, "text", |a| {
-                if let Kind::Text { text, .. } = &mut a.kind {
-                    *text = t.clone();
-                }
-            });
+            if st.editor.inline_edit == Some(a.id) {
+                // being edited in place on the canvas: same annotation, same undo step
+                st.set_inline_text(&txt);
+            } else {
+                st.set_selected(t, "text", |a| {
+                    if let Kind::Text { text, .. } = &mut a.kind {
+                        *text = txt.clone();
+                    }
+                });
+            }
         }
         let mut s = text_size_units(*size);
         if ui.add(egui::Slider::new(&mut s, SIZE_MIN..=SIZE_MAX).text("Size")).changed() {
-            st.set_selected(idx, "size", |a| {
+            st.set_selected(t, "size", |a| {
                 if let Kind::Text { size, .. } = &mut a.kind {
                     *size = text_frac(s);
                 }
@@ -134,7 +137,7 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
         }
         let mut has_bg = bg.is_some();
         if ui.checkbox(&mut has_bg, "Background box").changed() {
-            st.set_selected(idx, "bg", |a| {
+            st.set_selected(t, "bg", |a| {
                 if let Kind::Text { bg, .. } = &mut a.kind {
                     *bg = if has_bg { Some([0, 0, 0, 170]) } else { None };
                 }
@@ -142,7 +145,7 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
         }
     }
     if ui.button(if a.role == Role::Stamp { "Hide stamp" } else { "Delete object" }).on_hover_text(st.tip("Delete", crate::hotkeys::Action::DeleteSelected)).clicked() {
-        st.delete_selected(idx);
+        st.delete_selected(t);
     }
 }
 

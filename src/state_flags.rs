@@ -34,19 +34,36 @@ impl AppState {
     fn save_flags(&mut self) {
         let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
         if pr.is_project_layout() {
-            let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
-            d.frame_count = p.frame_count().max(self.saved_frame_count);
-            d.flags = self.flags.items.clone();
-            d.next_annotation_flag = self.flags.next_annotation_flag;
-            if let Err(e) = pr.save_project_data(&d) {
-                let m = format!("Cannot save flags: {e}");
-                self.toast(m);
-            }
+            self.persist_project_data();
             return;
         }
         let vd = VideoData { version: 1, file: p.file_name.clone(), frame_count: p.frame_count().max(self.saved_frame_count), flags: self.flags.items.clone() };
         if let Err(e) = pr.save_video_data(&vd) {
             let m = format!("Cannot save flags: {e}");
+            self.toast(m);
+        }
+    }
+
+    /// Write `framestep.json` of a v0.2 project: flags, the auto-flag counter and all video-frame annotations
+    /// (an annotation still being created - empty new text / shape draft - is left out). No-op for legacy folders.
+    pub fn persist_project_data(&mut self) {
+        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        if !pr.is_project_layout() {
+            return;
+        }
+        let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
+        d.frame_count = p.frame_count().max(self.saved_frame_count);
+        d.flags = self.flags.items.clone();
+        d.next_annotation_flag = self.flags.next_annotation_flag;
+        let pending = self.editor.draft.or(if self.editor.inline_edit_is_new { self.editor.inline_edit } else { None });
+        d.frame_annotations = self
+            .frame_annotations
+            .iter()
+            .map(|(f, v)| (*f, v.iter().filter(|a| Some(a.id) != pending).cloned().collect::<Vec<_>>()))
+            .filter(|(_, v)| !v.is_empty())
+            .collect();
+        if let Err(e) = pr.save_project_data(&d) {
+            let m = format!("Cannot save project: {e}");
             self.toast(m);
         }
     }
@@ -117,26 +134,22 @@ impl AppState {
         Some(id)
     }
 
-    /// Store the annotations of video frame `frame` (empty removes the entry) in `framestep.json` and keep the
-    /// frame's auto "Annotation N" flag in step. No-op outside a v0.2 project.
+    /// Store the annotations of video frame `frame` (empty removes the entry) in memory and in `framestep.json`, and
+    /// keep the frame's auto "Annotation N" flag in step. Not persisted outside a v0.2 project.
     pub fn set_frame_annotations(&mut self, frame: usize, anns: Vec<crate::annotations::Annotation>) {
         let time = self.frame_time(frame);
         self.flags.on_frame_annotations_changed(frame, anns.len(), time);
-        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
-        if !pr.is_project_layout() {
-            return;
-        }
-        let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
         if anns.is_empty() {
-            d.frame_annotations.remove(&frame);
+            self.frame_annotations.remove(&frame);
         } else {
-            d.frame_annotations.insert(frame, anns);
+            self.frame_annotations.insert(frame, anns);
         }
-        d.flags = self.flags.items.clone();
-        d.next_annotation_flag = self.flags.next_annotation_flag;
-        if let Err(e) = pr.save_project_data(&d) {
-            let m = format!("Cannot save annotations: {e}");
-            self.toast(m);
-        }
+        self.frame_rev += 1;
+        self.persist_project_data();
+    }
+
+    /// Number of annotations on a video frame.
+    pub fn flag_frame_has_annotations(&self, frame: usize) -> usize {
+        self.frame_annotations.get(&frame).map(|v| v.len()).unwrap_or(0)
     }
 }

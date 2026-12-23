@@ -18,8 +18,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             navigate_to = Some(std::path::PathBuf::from(st.browser.path_text.trim()));
         }
-        if ui.button("Reload").on_hover_text("Refresh").clicked() {
+        if ui.button("Reload").on_hover_text("Refresh the folder list and the screenshots of the open project").clicked() {
             st.browser.refresh();
+            st.rescan_shots();
         }
     });
     if ui.button("Open folder…").clicked() {
@@ -37,7 +38,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     }
     ui.separator();
 
-    let mut open: Option<std::path::PathBuf> = None;
+    // (video path, is a project tile)
+    let mut open: Option<(std::path::PathBuf, bool)> = None;
     let mut enter: Option<std::path::PathBuf> = None;
     let current = st.player.as_ref().map(|p| p.path.clone());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -70,6 +72,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
             }
             let th_rect = geom.thumb.translate(rect.min.to_vec2());
             painter.rect_filled(th_rect, 2.0, Color32::from_gray(25));
+            let project_tag = v.is_project;
             match &v.thumb {
                 ThumbState::Ready { texture, .. } => {
                     let ts = texture.resolution_vec2();
@@ -83,6 +86,13 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
                 ThumbState::Failed(_) => {
                     painter.text(th_rect.center(), egui::Align2::CENTER_CENTER, "no preview", egui::FontId::proportional(11.0), Color32::LIGHT_RED);
                 }
+            }
+            if project_tag {
+                // subtle marker: this tile is a FrameStep project folder (flags, annotations, screenshots)
+                let g = painter.layout_no_wrap("[project]".into(), egui::FontId::proportional(10.0), Color32::from_gray(225));
+                let b = egui::Rect::from_min_size(th_rect.left_top() + Vec2::new(3.0, 3.0), g.size() + Vec2::new(6.0, 2.0));
+                painter.rect_filled(b, 3.0, Color32::from_black_alpha(150));
+                painter.galley(b.min + Vec2::new(3.0, 1.0), g, Color32::WHITE);
             }
             let (l2, l3) = match &v.thumb {
                 ThumbState::Ready { info, .. } => (info.clone(), human_size(v.size)),
@@ -98,16 +108,24 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
                 let g = elided(painter, text, size, color, r.width());
                 painter.galley(egui::pos2(r.left(), r.center().y - g.size().y / 2.0), g, Color32::WHITE);
             }
-            if resp.on_hover_text(format!("{}\n{}", v.name, v.path.display())).clicked() {
-                open = Some(v.path.clone());
+            let tip = match &v.project_dir {
+                Some(d) => format!("{}\nProject folder: {}", v.name, d.display()),
+                None => format!("{}\n{}", v.name, v.path.display()),
+            };
+            if resp.on_hover_text(tip).clicked() {
+                open = Some((v.path.clone(), v.is_project));
             }
         }
     });
     if let Some(d) = enter {
         st.browser.navigate(d);
     }
-    if let Some(p) = open {
-        st.open_video(p);
+    if let Some((p, is_project)) = open {
+        if is_project {
+            st.open_video(p); // an existing project opens directly: no prompt, nothing is moved
+        } else {
+            st.request_open_video(p);
+        }
     }
     let _ = RichText::new("");
 }

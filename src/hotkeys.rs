@@ -35,10 +35,12 @@ pub enum Action {
     ShowHelp,
     PrevShot,
     NextShot,
+    OpenVideo,
+    OpenFolder,
 }
 
 impl Action {
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 31] = [
         Action::PlayPause,
         Action::StepBack,
         Action::StepForward,
@@ -68,6 +70,8 @@ impl Action {
         Action::ShowHelp,
         Action::PrevShot,
         Action::NextShot,
+        Action::OpenVideo,
+        Action::OpenFolder,
     ];
 
     pub fn label(self) -> &'static str {
@@ -101,6 +105,8 @@ impl Action {
             Action::ShowHelp => "Show the help / welcome guide",
             Action::PrevShot => "Previous screenshot (when the screenshots have focus)",
             Action::NextShot => "Next screenshot (when the screenshots have focus)",
+            Action::OpenVideo => "Open a video file",
+            Action::OpenFolder => "Open a folder",
         }
     }
 
@@ -113,7 +119,7 @@ impl Action {
             Action::Capture | Action::Cancel | Action::ExportShot => "Screenshots",
             Action::AddFlag | Action::NextFlag | Action::PrevFlag => "Flags",
             Action::Undo | Action::Redo | Action::DeleteSelected => "Annotations",
-            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp => "Window",
+            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp | Action::OpenVideo | Action::OpenFolder => "Window",
             Action::PrevShot | Action::NextShot => "Screenshots",
         }
     }
@@ -153,6 +159,8 @@ impl Action {
             Action::ShowHelp => k(Questionmark),
             Action::PrevShot => k(ArrowUp),
             Action::NextShot => k(ArrowDown),
+            Action::OpenVideo => kc(O),
+            Action::OpenFolder => Some(KeyBinding { ctrl: true, shift: true, ..KeyBinding::new(O) }),
         }
     }
 }
@@ -400,7 +408,7 @@ mod tests {
             let b = hk.binding(a).unwrap_or_else(|| panic!("{a:?} has no default"));
             assert!(seen.insert(b), "duplicate default binding {b:?}");
         }
-        assert_eq!(Action::ALL.len(), 29);
+        assert_eq!(Action::ALL.len(), 31);
     }
 
     #[test]

@@ -2,15 +2,19 @@
 
 use crate::annotations::{next_id, Annotation};
 use crate::app::{AppState, FocusMode};
+use crate::editor::EditTarget;
 use crate::project::{unix_now, Project};
 use crate::render;
 use crate::shots::{crop_frame, shot_base_name, stamp_for_frame, CropRect, Shot};
 use egui::{vec2, Rect};
 use image::RgbaImage;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct ShotEntry {
     pub meta: Shot,
+    /// Where the virgin PNG currently is (follows renames found by the `Screenshots/` rescan).
+    pub png_path: PathBuf,
     /// Pristine crop, loaded lazily from disk.
     pub image: Option<Arc<RgbaImage>>,
     /// Bumped whenever the annotations change (invalidates cached textures).
@@ -31,18 +35,96 @@ impl AppState {
         Project::new(path.parent().map(|p| p.to_path_buf()).unwrap_or_default())
     }
 
-    /// (Re)load the screenshots belonging to the open video from `.framestep`.
+    /// (Re)load the screenshots belonging to the open video: from `Screenshots/` + `framestep.json` for a v0.2 project
+    /// (flags, auto-flag counter, video-frame annotations), else from the legacy `.framestep` folder.
     pub fn load_project_for_player(&mut self) {
+        self.commit_inline_edit();
         self.shots.clear();
         self.selected = None;
         self.project = None;
+        self.frame_annotations.clear();
+        self.frame_rev += 1;
+        self.editor.frame_histories.clear();
+        self.editor.selected = None;
+        self.editor.dirty_frame = None;
+        self.editor.last_video_frame = None;
         let Some(p) = self.player.as_ref() else { return };
-        let project = Self::project_for(&p.path);
-        for meta in project.load_shots(Some(&p.file_name)) {
-            self.shots.push(ShotEntry { meta, image: None, rev: 0 });
+        let (path, file_name) = (p.path.clone(), p.file_name.clone());
+        if let Some(dir) = crate::project::detect_project_for_video(&path) {
+            let project = Project::open_dir(dir);
+            if let Some(d) = project.load_project_data() {
+                self.flags = crate::flags::Flags::from_vec_with_counter(d.flags, d.next_annotation_flag);
+                self.frame_annotations = d.frame_annotations.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+            }
+            self.project = Some(project);
+            self.last_rescan = self.now;
+            self.rescan_shots();
+            self.selected = self.shots.len().checked_sub(1);
+            return;
+        }
+        let project = Self::project_for(&path);
+        for meta in project.load_shots(Some(&file_name)) {
+            let png_path = project.shot_png(&meta.id);
+            self.shots.push(ShotEntry { meta, png_path, image: None, rev: 0 });
         }
         self.project = Some(project);
         self.selected = self.shots.len().checked_sub(1);
+    }
+
+    /// Cheap fingerprint of `Screenshots/*.png` (names, sizes, modification times) - no file is opened.
+    pub fn screenshots_signature(&self) -> Vec<(String, u64, u128)> {
+        let Some(pr) = self.project.as_ref().filter(|p| p.is_project_layout()) else { return vec![] };
+        let mut v: Vec<(String, u64, u128)> = std::fs::read_dir(pr.screenshots_dir())
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().extension().map(|x| x.eq_ignore_ascii_case("png")).unwrap_or(false))
+                    .filter_map(|e| {
+                        let m = e.metadata().ok()?;
+                        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+                        Some((e.file_name().to_string_lossy().to_string(), m.len(), t))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// Reconcile `st.shots` with the PNGs in `<project>/Screenshots/` (renamed, deleted and externally added files),
+    /// keeping in-memory edits, loaded images and the selection (by shot uuid). v0.2 projects only.
+    pub fn rescan_shots(&mut self) {
+        let Some(project) = self.project.clone().filter(|p| p.is_project_layout()) else { return };
+        self.commit_inline_edit();
+        self.flush_dirty();
+        let list = project.rescan_screenshots();
+        self.scan_sig = self.screenshots_signature();
+        let sel_uuid = self.selected.and_then(|i| self.shots.get(i)).map(|s| s.meta.uuid.clone());
+        let sel_old = self.selected;
+        let del_uuid = self.confirm_delete.and_then(|i| self.shots.get(i)).map(|s| s.meta.uuid.clone());
+        let mut old: Vec<Option<ShotEntry>> = std::mem::take(&mut self.shots).into_iter().map(Some).collect();
+        let mut fresh: Vec<ShotEntry> = vec![];
+        for (shot, path) in list {
+            let reuse = old.iter().position(|o| o.as_ref().map(|e| e.meta.uuid == shot.uuid).unwrap_or(false));
+            match reuse.and_then(|i| old[i].take()) {
+                Some(mut e) => {
+                    e.png_path = path;
+                    e.meta.last_filename = shot.last_filename;
+                    fresh.push(e);
+                }
+                None => fresh.push(ShotEntry { meta: shot, png_path: path, image: None, rev: 0 }),
+            }
+        }
+        self.shots = fresh;
+        self.selected = match sel_uuid.clone().and_then(|u| self.shots.iter().position(|s| s.meta.uuid == u)) {
+            Some(i) => Some(i),
+            None if self.shots.is_empty() => None,
+            None => sel_old.map(|i| i.min(self.shots.len() - 1)),
+        };
+        let kept = sel_uuid.as_ref().map(|u| self.shots.iter().any(|s| &s.meta.uuid == u)).unwrap_or(false);
+        if sel_old.is_some() && !kept {
+            self.editor.selected = None; // the screenshot whose object was selected is gone
+        }
+        self.confirm_delete = del_uuid.and_then(|u| self.shots.iter().position(|s| s.meta.uuid == u));
     }
 
     pub fn begin_capture(&mut self) {
@@ -84,11 +166,13 @@ impl AppState {
         let n = frame.index;
         let (sec, fis) = (ix.table.second_of(n), ix.table.frame_in_second(n));
         let pristine = crop_frame(&frame, crop);
-        let id = project.unique_id(&shot_base_name(&file_name, sec, fis));
+        let v2 = project.is_project_layout();
+        let base = shot_base_name(&file_name, sec, fis);
+        let id = if v2 { project.unique_shot_id_v2(&base) } else { project.unique_id(&base) };
         let stamp = stamp_for_frame(&self.settings.stamp.template, &file_name, &ix.table, n);
         let mut anns: Vec<Annotation> = vec![];
         anns.push(default_stamp(next_id(&anns), stamp, pristine.width(), pristine.height(), &self.settings.stamp));
-        let shot = Shot {
+        let mut shot = Shot {
             version: crate::annotations::FORMAT_VERSION,
             id: id.clone(),
             video: file_name,
@@ -103,9 +187,15 @@ impl AppState {
             pixel_hash: crate::pngmeta::pixel_hash(&pristine),
             last_filename: format!("{id}.png"),
         };
-        project.save_new_shot(&shot, &pristine).map_err(|e| format!("saving screenshot: {e}"))?;
+        // v0.2: the untouched virgin goes to `<project>/Screenshots/` tagged with its shot id; legacy: `.framestep/shots`.
+        let png_path = if v2 {
+            project.save_virgin(&mut shot, &pristine).map_err(|e| format!("saving screenshot: {e}"))?
+        } else {
+            project.save_new_shot(&shot, &pristine).map_err(|e| format!("saving screenshot: {e}"))?;
+            project.shot_png(&id)
+        };
         self.project = Some(project);
-        self.shots.push(ShotEntry { meta: shot, image: Some(Arc::new(pristine)), rev: 0 });
+        self.shots.push(ShotEntry { meta: shot, png_path, image: Some(Arc::new(pristine)), rev: 0 });
         let idx = self.shots.len() - 1;
         self.select_shot(idx);
         self.capture = CaptureState::Idle;
@@ -138,6 +228,7 @@ impl AppState {
     pub fn select_shot(&mut self, idx: usize) {
         if self.selected != Some(idx) {
             self.shot_view.reset();
+            self.commit_inline_edit();
             self.flush_dirty();
             self.editor.selected = None;
             self.editor.draft = None;
@@ -145,23 +236,40 @@ impl AppState {
         self.selected = Some(idx);
     }
 
-    /// Export every screenshot of the open video (or of the whole folder) flattened.
+    /// Export every screenshot of the open video (or of the whole folder) flattened. In a v0.2 project every
+    /// screenshot goes beside its virgin as `<virgin stem> with notes N` (+ `(clean)` when cropped/scaled).
     pub fn export_all(&mut self, whole_folder: bool, jpeg: bool, dir: &std::path::Path) -> Result<usize, String> {
+        self.commit_inline_edit();
         self.flush_dirty();
         let project = self.project.clone().ok_or("no project")?;
+        let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
+        if project.is_project_layout() {
+            let (mut done, mut errors) = (0usize, vec![]);
+            for idx in 0..self.shots.len() {
+                let r = self.ensure_image(idx).ok_or_else(|| "cannot load image".to_string()).and_then(|img| {
+                    let stem = self.shots[idx].png_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| self.shots[idx].meta.id.clone());
+                    crate::export::export_beside_virgin(&img, &self.shots[idx].meta, &opts, dir, &stem)
+                });
+                match r {
+                    Ok(_) => done += 1,
+                    Err(e) => errors.push(format!("{}: {e}", self.shots[idx].meta.id)),
+                }
+            }
+            self.rescan_shots();
+            return if errors.is_empty() { Ok(done) } else { Err(format!("{done} exported, {} failed: {}", errors.len(), errors[0])) };
+        }
         let video = self.player.as_ref().map(|p| p.file_name.clone());
         let shots = project.load_shots(if whole_folder { None } else { video.as_deref() });
-        let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
         let (done, errors) = crate::project::export_batch(&project, &shots, &opts, dir);
         if errors.is_empty() { Ok(done.len()) } else { Err(format!("{} exported, {} failed: {}", done.len(), errors.len(), errors[0])) }
     }
 
     pub fn ensure_image(&mut self, idx: usize) -> Option<Arc<RgbaImage>> {
         if self.shots[idx].image.is_none() {
-            let project = self.project.as_ref()?;
-            match project.load_shot_image(&self.shots[idx].meta.id) {
+            match image::open(&self.shots[idx].png_path).map(|i| i.to_rgba8()) {
                 Ok(i) => self.shots[idx].image = Some(Arc::new(i)),
                 Err(e) => {
+                    let e = e.to_string();
                     self.toast(format!("Cannot load screenshot: {e}"));
                     return None;
                 }
@@ -179,17 +287,22 @@ impl AppState {
     pub fn save_meta(&mut self, idx: usize) {
         self.shots[idx].rev += 1;
         if let Some(pr) = &self.project {
-            if let Err(e) = pr.save_shot_meta(&self.shots[idx].meta) {
+            if let Err(e) = pr.save_shot(&self.shots[idx].meta) {
                 self.toast(format!("Cannot save: {e}"));
             }
         }
     }
 
     pub fn delete_shot(&mut self, idx: usize) {
-        if let Some(pr) = &self.project {
-            pr.delete_shot(&self.shots[idx].meta.id);
-        }
+        self.commit_inline_edit();
         self.flush_dirty();
+        if let Some(pr) = &self.project {
+            if pr.is_project_layout() {
+                pr.delete_shot_v2(&self.shots[idx].meta.uuid, &self.shots[idx].png_path);
+            } else {
+                pr.delete_shot(&self.shots[idx].meta.id);
+            }
+        }
         self.editor.selected = None;
         self.editor.histories.remove(&self.shots[idx].meta.id);
         self.shots.remove(idx);
@@ -209,15 +322,17 @@ impl AppState {
     /// Export one screenshot flattened (annotations + stamp burned in, scaled per the export settings) to
     /// `<dir>/<id>[_x4_1920x1080].png|jpg`. Returns the written path.
     pub fn export_shot(&mut self, idx: usize, jpeg: bool, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.commit_inline_edit();
         self.flush_dirty();
         let img = self.ensure_image(idx).ok_or("cannot load image")?;
         let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
-        if let Some(project) = self.project.clone().filter(|p| p.is_project_layout()) {
+        if self.project.as_ref().map(|p| p.is_project_layout()).unwrap_or(false) {
             // v0.2 project: "<virgin stem> with notes N" (+ "(clean)") beside the virgin, following Explorer renames.
             let meta = &self.shots[idx].meta;
-            let virgin = project.virgin_path(meta);
-            let stem = virgin.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| meta.id.clone());
-            return crate::export::export_beside_virgin(&img, meta, &opts, dir, &stem).map(|f| f.annotated);
+            let stem = self.shots[idx].png_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| meta.id.clone());
+            let files = crate::export::export_beside_virgin(&img, meta, &opts, dir, &stem)?;
+            self.rescan_shots();
+            return Ok(files.annotated);
         }
         let (bytes, suffix, _plan) = crate::export::export_bytes(&img, &self.shots[idx].meta, &opts)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -325,34 +440,62 @@ impl AppState {
     /// Annotations + stamp rendered as vectors at physical-pixel resolution for the visible part
     /// (`clip`, points) of an image drawn at `img_rect` (points). Returns the texture and the rect to paint it at.
     pub fn overlay_tex(&mut self, ctx: &egui::Context, idx: usize, img_rect: egui::Rect, clip: egui::Rect) -> Option<(egui::TextureHandle, egui::Rect)> {
+        self.overlay_tex_for(ctx, EditTarget::Shot(idx), img_rect, clip)
+    }
+
+    /// `overlay_tex` for a screenshot or a video frame (native size = frame size; only that exact frame's annotations).
+    /// The annotation being edited in place is left out (the editor draws it).
+    pub fn overlay_tex_for(&mut self, ctx: &egui::Context, t: EditTarget, img_rect: egui::Rect, clip: egui::Rect) -> Option<(egui::TextureHandle, egui::Rect)> {
         let ppp = ctx.pixels_per_point();
         let clip = clip.intersect(img_rect);
         if !clip.is_positive() {
             return None;
         }
+        // nothing to draw (the common case while a video plays): no texture work at all
+        if !self.anns_of(t).iter().any(|a| a.visible) {
+            return None;
+        }
+        let (nw, nh, rev, name) = match t {
+            EditTarget::Shot(i) => {
+                let c = self.shots[i].meta.crop;
+                (c.w, c.h, self.shots[i].rev, self.shots[i].meta.id.clone())
+            }
+            EditTarget::VideoFrame(f) => {
+                let (w, h) = self.video_dims()?;
+                (w, h, self.frame_rev, format!("video-frame:{f}"))
+            }
+        };
         let (cw, ch) = (((clip.width() * ppp).round() as u32).max(1), ((clip.height() * ppp).round() as u32).max(1));
-        let c = self.shots[idx].meta.crop;
         let lay = crate::render::Layout {
-            sx: img_rect.width() * ppp / c.w as f32,
-            sy: img_rect.height() * ppp / c.h as f32,
+            sx: img_rect.width() * ppp / nw as f32,
+            sy: img_rect.height() * ppp / nh as f32,
             ox: (img_rect.min.x - clip.min.x) * ppp,
             oy: (img_rect.min.y - clip.min.y) * ppp,
         };
         let q = |v: f32| (v * 100.0).round() as i64;
-        let key = (self.shots[idx].meta.id.clone(), self.shots[idx].rev, cw, ch, q(lay.sx), q(lay.sy), q(lay.ox), q(lay.oy));
-        if let Some((k, tex)) = &self.overlay_cache {
+        let key = (name, rev, cw, ch, q(lay.sx), q(lay.sy), q(lay.ox), q(lay.oy));
+        let cache = if matches!(t, EditTarget::Shot(_)) { &self.overlay_cache } else { &self.video_overlay_cache };
+        if let Some((k, tex)) = cache {
             if *k == key {
                 return Some((tex.clone(), Rect::from_min_size(clip.min, vec2(cw as f32 / ppp, ch as f32 / ppp))));
             }
         }
-        let img = crate::render::render_overlay(&self.shots[idx].meta.annotations, c.w, c.h, &lay, cw, ch);
+        let editing = self.editor.inline_edit.filter(|_| self.editor.inline_target == Some(t));
+        let img = match editing {
+            Some(id) => {
+                let anns: Vec<Annotation> = self.anns_of(t).iter().filter(|a| a.id != id).cloned().collect();
+                crate::render::render_overlay(&anns, nw, nh, &lay, cw, ch)
+            }
+            None => crate::render::render_overlay(self.anns_of(t), nw, nh, &lay, cw, ch),
+        };
+        let slot = if matches!(t, EditTarget::Shot(_)) { &mut self.overlay_cache } else { &mut self.video_overlay_cache };
         let Some(img) = img else {
-            self.overlay_cache = None;
+            *slot = None;
             return None;
         };
         let ci = egui::ColorImage::from_rgba_unmultiplied([cw as usize, ch as usize], img.as_raw());
-        let tex = ctx.load_texture("annotation-overlay", ci, egui::TextureOptions::NEAREST);
-        self.overlay_cache = Some((key, tex.clone()));
+        let tex = ctx.load_texture(if matches!(t, EditTarget::Shot(_)) { "annotation-overlay" } else { "video-annotation-overlay" }, ci, egui::TextureOptions::NEAREST);
+        *slot = Some((key, tex.clone()));
         Some((tex, Rect::from_min_size(clip.min, vec2(cw as f32 / ppp, ch as f32 / ppp))))
     }
 

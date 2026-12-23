@@ -2,8 +2,22 @@
 //! and the headless tests use exactly the same code paths.
 
 use crate::annotations::{next_id, pick, Annotation, History, Kind, Rgba};
-use crate::app::AppState;
+use crate::app::{AppState, FocusMode};
 use std::collections::HashMap;
+
+/// What the annotation tools currently edit: a screenshot (index into `AppState::shots`) or a paused video frame
+/// (its exact frame number). Both are `Vec<Annotation>` with the same tools, undo/redo and rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EditTarget {
+    Shot(usize),
+    VideoFrame(usize),
+}
+
+impl From<usize> for EditTarget {
+    fn from(i: usize) -> Self {
+        EditTarget::Shot(i)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tool {
@@ -49,10 +63,31 @@ pub struct Editor {
     pub drag: Option<DragOp>,
     pub drag_snapshotted: bool,
     pub histories: HashMap<String, History>,
+    /// Undo/redo of video-frame annotations, per exact frame number.
+    pub frame_histories: HashMap<usize, History>,
     pub focus_text: bool,
     /// (screenshot id, time of last change) of unsaved edits.
     pub dirty: Option<(String, f64)>,
+    /// (frame, time of last change) of unsaved video-frame edits.
+    pub dirty_frame: Option<(usize, f64)>,
+    // ---- inline text editing on the canvas ----
+    /// The text annotation being edited in place on the canvas.
+    pub inline_edit: Option<u32>,
+    /// It was just placed (empty): committing it empty discards it and its undo step.
+    pub inline_edit_is_new: bool,
+    /// Ask the in-place TextEdit for keyboard focus on the next frame it can get it.
+    pub inline_edit_focus: bool,
+    pub inline_target: Option<EditTarget>,
+    /// Text when the edit started (an unchanged edit leaves no undo step).
+    pub inline_orig: String,
+    /// Screen rectangle of the in-place editor in the last frame (clicks outside it commit).
+    pub inline_rect: Option<egui::Rect>,
+    /// Last observed video-frame target (selection is dropped when it changes). `None` = not observed yet.
+    pub last_video_frame: Option<Option<usize>>,
 }
+
+/// Name used in the design note.
+pub type EditorState = Editor;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -66,149 +101,469 @@ impl Default for Editor {
             drag: None,
             drag_snapshotted: false,
             histories: HashMap::new(),
+            frame_histories: HashMap::new(),
             focus_text: false,
             dirty: None,
+            dirty_frame: None,
+            inline_edit: None,
+            inline_edit_is_new: false,
+            inline_edit_focus: false,
+            inline_target: None,
+            inline_orig: String::new(),
+            inline_rect: None,
+            last_video_frame: None,
         }
     }
 }
 
 impl AppState {
-    /// Shorter side (px) of screenshot `idx` - the reference length of all relative sizes.
-    pub fn short_of(&self, idx: usize) -> f32 {
-        let c = self.shots[idx].meta.crop;
-        crate::annotations::short_side(c.w, c.h)
+    /// Pixel size of the frame currently shown.
+    pub fn video_dims(&self) -> Option<(u32, u32)> {
+        self.player.as_ref()?.shown.as_ref().map(|f| (f.width, f.height))
     }
 
-    fn anns(&self, idx: usize) -> &Vec<Annotation> {
-        &self.shots[idx].meta.annotations
+    /// Exact index of the frame currently shown (what annotations attach to).
+    pub fn video_frame_index(&self) -> Option<usize> {
+        let p = self.player.as_ref()?;
+        if !p.ready() {
+            return None;
+        }
+        p.shown.as_ref().map(|f| f.index)
+    }
+
+    /// Video frame target; `require_paused = false` is used to enable the tool buttons while playing.
+    pub fn video_target(&self, require_paused: bool) -> Option<EditTarget> {
+        if self.fullscreen || self.capture != crate::state_shots::CaptureState::Idle {
+            return None;
+        }
+        let p = self.player.as_ref()?;
+        if p.error.is_some() || (require_paused && p.is_playing()) {
+            return None;
+        }
+        self.video_frame_index().map(EditTarget::VideoFrame)
+    }
+
+    /// What the annotation tools edit right now: the open screenshot in Screenshot mode, the paused video frame in
+    /// Video and Video + screenshot mode, nothing in the tile grid / while playing / while capturing.
+    pub fn edit_target(&self) -> Option<EditTarget> {
+        match self.focus_mode {
+            FocusMode::ScreenshotOnly => self.selected.filter(|&i| i < self.shots.len()).map(EditTarget::Shot),
+            FocusMode::VideoOnly | FocusMode::VideoAndShot => self.video_target(true),
+            FocusMode::TileGrid => None,
+        }
+    }
+
+    /// Like `edit_target`, but a playing video still counts (the tools panel stays usable; picking a tool pauses).
+    pub fn tool_target(&self) -> Option<EditTarget> {
+        match self.focus_mode {
+            FocusMode::VideoOnly | FocusMode::VideoAndShot => self.video_target(false),
+            _ => self.edit_target(),
+        }
+    }
+
+    /// Pick an annotation tool. While the video plays this pauses it, so the frame can be annotated right away.
+    pub fn select_tool(&mut self, tool: Tool) {
+        self.editor.tool = tool;
+        self.auto_return.cancel();
+        if matches!(self.tool_target(), Some(EditTarget::VideoFrame(_))) {
+            if let Some(p) = self.player.as_mut() {
+                p.pause();
+            }
+        }
+    }
+
+    /// Shorter side (px) of the target - the reference length of all relative sizes.
+    pub fn short_of(&self, t: impl Into<EditTarget>) -> f32 {
+        match t.into() {
+            EditTarget::Shot(i) => {
+                let c = self.shots[i].meta.crop;
+                crate::annotations::short_side(c.w, c.h)
+            }
+            EditTarget::VideoFrame(_) => {
+                let (w, h) = self.video_dims().unwrap_or((1920, 1080));
+                crate::annotations::short_side(w, h)
+            }
+        }
+    }
+
+    /// The annotations of a target (empty for a video frame without any).
+    pub fn anns_of(&self, t: impl Into<EditTarget>) -> &[Annotation] {
+        match t.into() {
+            EditTarget::Shot(i) => &self.shots[i].meta.annotations,
+            EditTarget::VideoFrame(f) => self.frame_annotations.get(&f).map(|v| v.as_slice()).unwrap_or(&[]),
+        }
+    }
+
+    pub fn anns_mut(&mut self, t: impl Into<EditTarget>) -> &mut Vec<Annotation> {
+        match t.into() {
+            EditTarget::Shot(i) => &mut self.shots[i].meta.annotations,
+            EditTarget::VideoFrame(f) => self.frame_annotations.entry(f).or_default(),
+        }
+    }
+
+    fn history_mut(&mut self, t: EditTarget) -> &mut History {
+        match t {
+            EditTarget::Shot(i) => {
+                let id = self.shots[i].meta.id.clone();
+                self.editor.histories.entry(id).or_default()
+            }
+            EditTarget::VideoFrame(f) => self.editor.frame_histories.entry(f).or_default(),
+        }
+    }
+
+    fn history(&self, t: EditTarget) -> Option<&History> {
+        match t {
+            EditTarget::Shot(i) => self.editor.histories.get(&self.shots[i].meta.id),
+            EditTarget::VideoFrame(f) => self.editor.frame_histories.get(&f),
+        }
     }
 
     /// Record the current state as an undo step (call before mutating).
-    pub fn edit_snapshot(&mut self, idx: usize) {
-        let id = self.shots[idx].meta.id.clone();
-        let before = self.shots[idx].meta.annotations.clone();
-        self.editor.histories.entry(id).or_default().record(&before);
+    pub fn edit_snapshot(&mut self, t: impl Into<EditTarget>) {
+        let t = t.into();
+        let before = self.anns_of(t).to_vec();
+        self.history_mut(t).record(&before);
         self.auto_return.cancel();
     }
 
-    pub fn edit_snapshot_coalesced(&mut self, idx: usize, key: &str) {
-        let id = self.shots[idx].meta.id.clone();
-        let before = self.shots[idx].meta.annotations.clone();
+    pub fn edit_snapshot_coalesced(&mut self, t: impl Into<EditTarget>, key: &str) {
+        let t = t.into();
+        let before = self.anns_of(t).to_vec();
         let now = self.now;
-        self.editor.histories.entry(id).or_default().record_coalesced(key, &before, now);
+        self.history_mut(t).record_coalesced(key, &before, now);
         self.auto_return.cancel();
     }
 
-    /// Mark the annotations of `idx` changed: re-render and schedule a save.
-    pub fn touch(&mut self, idx: usize) {
-        self.shots[idx].rev += 1;
-        self.editor.dirty = Some((self.shots[idx].meta.id.clone(), self.now));
-        self.auto_return.cancel();
+    /// Annotation being created right now (shape draft / empty new text): it does not count towards a frame's
+    /// auto "Annotation N" flag until it is finished.
+    fn pending_id(&self) -> Option<u32> {
+        self.editor.draft.or(if self.editor.inline_edit_is_new { self.editor.inline_edit } else { None })
     }
 
-    /// Write unsaved annotation edits to `.framestep` now.
-    pub fn flush_dirty(&mut self) {
-        if let Some((id, _)) = self.editor.dirty.take() {
-            if let (Some(pr), Some(e)) = (&self.project, self.shots.iter().find(|s| s.meta.id == id)) {
-                if let Err(err) = pr.save_shot_meta(&e.meta) {
-                    let m = format!("Cannot save annotations: {err}");
-                    self.toast(m);
+    fn mid_gesture(&self) -> bool {
+        self.editor.drag.is_some() || self.editor.draft.is_some() || self.editor.inline_edit.is_some()
+    }
+
+    /// Mark the annotations of `t` changed: re-render and schedule a save. For a video frame the auto-flag follows
+    /// the annotation count and `framestep.json` is written right away (deferred while a drag / typing is going on).
+    pub fn touch(&mut self, t: impl Into<EditTarget>) {
+        let t = t.into();
+        self.auto_return.cancel();
+        match t {
+            EditTarget::Shot(i) => {
+                self.shots[i].rev += 1;
+                self.editor.dirty = Some((self.shots[i].meta.id.clone(), self.now));
+            }
+            EditTarget::VideoFrame(f) => {
+                self.frame_rev += 1;
+                if self.frame_annotations.get(&f).map(|v| v.is_empty()).unwrap_or(false) {
+                    self.frame_annotations.remove(&f);
+                }
+                let pending = self.pending_id();
+                let count = self.anns_of(t).iter().filter(|a| Some(a.id) != pending).count();
+                let time = self.frame_time(f);
+                self.flags.on_frame_annotations_changed(f, count, time);
+                self.editor.dirty_frame = Some((f, self.now));
+                if !self.mid_gesture() {
+                    self.flush_dirty();
                 }
             }
         }
     }
 
+    /// Write unsaved annotation edits to disk now.
+    pub fn flush_dirty(&mut self) {
+        if let Some((id, _)) = self.editor.dirty.take() {
+            if let (Some(pr), Some(e)) = (&self.project, self.shots.iter().find(|s| s.meta.id == id)) {
+                if let Err(err) = pr.save_shot(&e.meta) {
+                    let m = format!("Cannot save annotations: {err}");
+                    self.toast(m);
+                }
+            }
+        }
+        if self.editor.dirty_frame.take().is_some() {
+            self.persist_project_data();
+        }
+    }
+
     pub fn flush_dirty_if_idle(&mut self, now: f64) {
-        if matches!(&self.editor.dirty, Some((_, t)) if now - *t > 0.4) && self.editor.drag.is_none() && self.editor.draft.is_none() {
+        if self.editor.drag.is_some() || self.editor.draft.is_some() {
+            return;
+        }
+        let due = |t: f64| now - t > 0.4;
+        if matches!(&self.editor.dirty, Some((_, t)) if due(*t)) || matches!(&self.editor.dirty_frame, Some((_, t)) if due(*t)) {
             self.flush_dirty();
         }
     }
 
-    pub fn selected_ann_index(&self, idx: usize) -> Option<usize> {
+    pub fn selected_ann_index(&self, t: impl Into<EditTarget>) -> Option<usize> {
         let id = self.editor.selected?;
-        self.anns(idx).iter().position(|a| a.id == id)
+        self.anns_of(t).iter().position(|a| a.id == id)
     }
 
     /// Add a finished annotation (one undo step) and select it.
-    pub fn add_annotation(&mut self, idx: usize, kind: Kind) -> u32 {
-        self.edit_snapshot(idx);
-        let id = next_id(self.anns(idx));
+    pub fn add_annotation(&mut self, t: impl Into<EditTarget>, kind: Kind) -> u32 {
+        let t = t.into();
+        self.edit_snapshot(t);
+        let id = next_id(self.anns_of(t));
         let ann = Annotation::new(id, kind, self.editor.color, crate::annotations::stroke_frac(self.editor.width));
-        self.shots[idx].meta.annotations.push(ann);
+        self.anns_mut(t).push(ann);
         self.editor.selected = Some(id);
-        self.touch(idx);
+        self.touch(t);
+        id
+    }
+
+    /// Start a shape being drawn: like `add_annotation`, but the new annotation is a draft (excluded from a frame's
+    /// auto-flag count until it is finished) from its very first `touch`.
+    pub fn add_draft(&mut self, t: impl Into<EditTarget>, kind: Kind) -> u32 {
+        let t = t.into();
+        self.edit_snapshot(t);
+        let id = next_id(self.anns_of(t));
+        let ann = Annotation::new(id, kind, self.editor.color, crate::annotations::stroke_frac(self.editor.width));
+        self.anns_mut(t).push(ann);
+        self.editor.selected = Some(id);
+        self.editor.draft = Some(id);
+        self.touch(t);
         id
     }
 
     /// Delete the selected annotation. The stamp is hidden instead of deleted (it can be shown
     /// again from the tools panel).
-    pub fn delete_selected(&mut self, idx: usize) -> bool {
-        let Some(i) = self.selected_ann_index(idx) else { return false };
-        self.edit_snapshot(idx);
-        if self.shots[idx].meta.annotations[i].role == crate::annotations::Role::Stamp {
-            self.shots[idx].meta.annotations[i].visible = false;
+    pub fn delete_selected(&mut self, t: impl Into<EditTarget>) -> bool {
+        let t = t.into();
+        let Some(i) = self.selected_ann_index(t) else { return false };
+        self.edit_snapshot(t);
+        if self.anns_of(t)[i].role == crate::annotations::Role::Stamp {
+            self.anns_mut(t)[i].visible = false;
         } else {
-            self.shots[idx].meta.annotations.remove(i);
+            self.anns_mut(t).remove(i);
             self.editor.selected = None;
         }
-        self.touch(idx);
+        self.touch(t);
         true
     }
 
-    pub fn undo(&mut self, idx: usize) -> bool {
-        let id = self.shots[idx].meta.id.clone();
-        let cur = self.shots[idx].meta.annotations.clone();
-        let Some(prev) = self.editor.histories.get_mut(&id).and_then(|h| h.undo(&cur)) else { return false };
-        self.shots[idx].meta.annotations = prev;
-        self.after_history(idx);
+    pub fn undo(&mut self, t: impl Into<EditTarget>) -> bool {
+        let t = t.into();
+        let cur = self.anns_of(t).to_vec();
+        let Some(prev) = self.history_mut(t).undo(&cur) else { return false };
+        *self.anns_mut(t) = prev;
+        self.after_history(t);
         true
     }
 
-    pub fn redo(&mut self, idx: usize) -> bool {
-        let id = self.shots[idx].meta.id.clone();
-        let cur = self.shots[idx].meta.annotations.clone();
-        let Some(next) = self.editor.histories.get_mut(&id).and_then(|h| h.redo(&cur)) else { return false };
-        self.shots[idx].meta.annotations = next;
-        self.after_history(idx);
+    pub fn redo(&mut self, t: impl Into<EditTarget>) -> bool {
+        let t = t.into();
+        let cur = self.anns_of(t).to_vec();
+        let Some(next) = self.history_mut(t).redo(&cur) else { return false };
+        *self.anns_mut(t) = next;
+        self.after_history(t);
         true
     }
 
-    fn after_history(&mut self, idx: usize) {
-        if self.selected_ann_index(idx).is_none() {
+    fn after_history(&mut self, t: EditTarget) {
+        if self.selected_ann_index(t).is_none() {
             self.editor.selected = None;
         }
-        self.touch(idx);
+        if let Some(id) = self.editor.inline_edit {
+            if !self.anns_of(t).iter().any(|a| a.id == id) {
+                self.cancel_inline_edit();
+            }
+        }
+        self.touch(t);
     }
 
     /// Drop the undo step recorded for an edit that was abandoned (e.g. an accidental click).
-    pub fn undo_discard(&mut self, idx: usize) {
-        let id = self.shots[idx].meta.id.clone();
-        if let Some(h) = self.editor.histories.get_mut(&id) {
-            h.drop_last();
-        }
-        self.touch(idx);
+    pub fn undo_discard(&mut self, t: impl Into<EditTarget>) {
+        let t = t.into();
+        self.history_mut(t).drop_last();
+        self.touch(t);
     }
 
-    pub fn can_undo(&self, idx: usize) -> bool {
-        self.editor.histories.get(&self.shots[idx].meta.id).map(|h| h.can_undo()).unwrap_or(false)
+    pub fn can_undo(&self, t: impl Into<EditTarget>) -> bool {
+        self.history(t.into()).map(|h| h.can_undo()).unwrap_or(false)
     }
-    pub fn can_redo(&self, idx: usize) -> bool {
-        self.editor.histories.get(&self.shots[idx].meta.id).map(|h| h.can_redo()).unwrap_or(false)
+    pub fn can_redo(&self, t: impl Into<EditTarget>) -> bool {
+        self.history(t.into()).map(|h| h.can_redo()).unwrap_or(false)
     }
 
     /// Select the topmost annotation at image point `p`.
-    pub fn select_at(&mut self, idx: usize, p: [f32; 2], tol: f32) -> Option<usize> {
-        let short = self.short_of(idx);
-        let i = pick(self.anns(idx), p, tol, short);
-        self.editor.selected = i.map(|i| self.anns(idx)[i].id);
+    pub fn select_at(&mut self, t: impl Into<EditTarget>, p: [f32; 2], tol: f32) -> Option<usize> {
+        let t = t.into();
+        let short = self.short_of(t);
+        let i = pick(self.anns_of(t), p, tol, short);
+        self.editor.selected = i.map(|i| self.anns_of(t)[i].id);
         i
     }
 
     /// Change the colour / width / text of the selected annotation (coalesced undo step).
-    pub fn set_selected(&mut self, idx: usize, key: &str, f: impl FnOnce(&mut Annotation)) {
-        let Some(i) = self.selected_ann_index(idx) else { return };
-        self.edit_snapshot_coalesced(idx, key);
-        f(&mut self.shots[idx].meta.annotations[i]);
-        self.touch(idx);
+    pub fn set_selected(&mut self, t: impl Into<EditTarget>, key: &str, f: impl FnOnce(&mut Annotation)) {
+        let t = t.into();
+        let Some(i) = self.selected_ann_index(t) else { return };
+        self.edit_snapshot_coalesced(t, key);
+        f(&mut self.anns_mut(t)[i]);
+        self.touch(t);
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // inline text editing
+    // ------------------------------------------------------------------------------------------------
+
+    fn text_of(&self, t: EditTarget, id: u32) -> Option<String> {
+        self.anns_of(t).iter().find(|a| a.id == id).and_then(|a| match &a.kind {
+            Kind::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    /// Re-render a target without marking it modified.
+    fn bump(&mut self, t: EditTarget) {
+        match t {
+            EditTarget::Shot(i) => self.shots[i].rev += 1,
+            EditTarget::VideoFrame(_) => self.frame_rev += 1,
+        }
+    }
+
+    /// Start editing text annotation `id` in place (also the stamp). One undo step covers the whole edit.
+    pub fn begin_inline_edit(&mut self, t: impl Into<EditTarget>, id: u32) -> bool {
+        let t = t.into();
+        let Some(text) = self.text_of(t, id) else { return false };
+        if self.anns_of(t).iter().any(|a| a.id == id && !a.visible) {
+            return false;
+        }
+        self.commit_inline_edit();
+        self.edit_snapshot(t);
+        let ed = &mut self.editor;
+        ed.inline_edit = Some(id);
+        ed.inline_edit_is_new = false;
+        ed.inline_edit_focus = true;
+        ed.inline_target = Some(t);
+        ed.inline_orig = text;
+        ed.inline_rect = None;
+        ed.selected = Some(id);
+        self.bump(t);
+        true
+    }
+
+    /// Place a new, empty text annotation at image point `pos` and start editing it in place. Committing it
+    /// empty removes it again together with its undo step.
+    pub fn begin_inline_new(&mut self, t: impl Into<EditTarget>, pos: [f32; 2]) -> u32 {
+        let t = t.into();
+        self.commit_inline_edit();
+        let size = crate::annotations::text_frac(self.editor.text_size);
+        self.edit_snapshot(t);
+        let id = next_id(self.anns_of(t));
+        let ann = Annotation::new(id, Kind::Text { pos, text: String::new(), size, bg: None }, self.editor.color, crate::annotations::stroke_frac(self.editor.width));
+        self.anns_mut(t).push(ann);
+        let ed = &mut self.editor;
+        ed.selected = Some(id);
+        ed.inline_edit = Some(id);
+        ed.inline_edit_is_new = true;
+        ed.inline_edit_focus = true;
+        ed.inline_target = Some(t);
+        ed.inline_orig = String::new();
+        ed.inline_rect = None;
+        self.touch(t);
+        id
+    }
+
+    /// Replace the text of the annotation being edited in place (no extra undo step).
+    pub fn set_inline_text(&mut self, text: &str) {
+        let (Some(id), Some(t)) = (self.editor.inline_edit, self.editor.inline_target) else { return };
+        if let Some(a) = self.anns_mut(t).iter_mut().find(|a| a.id == id) {
+            if let Kind::Text { text: old, .. } = &mut a.kind {
+                if old != text {
+                    *old = text.to_string();
+                    self.touch(t);
+                }
+            }
+        }
+    }
+
+    fn clear_inline(&mut self) {
+        let ed = &mut self.editor;
+        ed.inline_edit = None;
+        ed.inline_edit_is_new = false;
+        ed.inline_edit_focus = false;
+        ed.inline_target = None;
+        ed.inline_rect = None;
+        ed.inline_orig.clear();
+    }
+
+    /// Finish the in-place edit. A new text that is still empty/whitespace is removed together with its undo step;
+    /// an edit that changed nothing leaves no undo step. Returns true if an edit was active.
+    pub fn commit_inline_edit(&mut self) -> bool {
+        let (Some(id), Some(t)) = (self.editor.inline_edit, self.editor.inline_target) else {
+            self.clear_inline();
+            return false;
+        };
+        let is_new = self.editor.inline_edit_is_new;
+        let orig = std::mem::take(&mut self.editor.inline_orig);
+        self.clear_inline();
+        let in_range = match t {
+            EditTarget::Shot(i) => i < self.shots.len(),
+            EditTarget::VideoFrame(_) => true,
+        };
+        if !in_range {
+            return true;
+        }
+        let Some(text) = self.text_of(t, id) else {
+            self.touch(t);
+            return true;
+        };
+        if is_new && text.trim().is_empty() {
+            self.anns_mut(t).retain(|a| a.id != id);
+            if self.editor.selected == Some(id) {
+                self.editor.selected = None;
+            }
+            self.undo_discard(t);
+        } else {
+            if !is_new && text == orig {
+                self.history_mut(t).drop_last();
+            }
+            self.touch(t);
+        }
+        true
+    }
+
+    /// Abandon the in-place edit state without touching the annotations (the annotation no longer exists).
+    fn cancel_inline_edit(&mut self) {
+        self.clear_inline();
+    }
+
+    /// Enter on a selected text annotation (and no text widget has focus): edit it in place.
+    pub fn enter_inline_on_selected(&mut self) -> bool {
+        let Some(t) = self.edit_target() else { return false };
+        let Some(i) = self.selected_ann_index(t) else { return false };
+        let a = &self.anns_of(t)[i];
+        if !matches!(a.kind, Kind::Text { .. }) {
+            return false;
+        }
+        let id = a.id;
+        self.begin_inline_edit(t, id)
+    }
+
+    /// Per-frame housekeeping of the editing target: an in-place edit ends when its target is no longer what is being
+    /// edited (other frame / screenshot / mode, playback), and the selection is dropped when the video frame changes.
+    pub fn sync_edit_target(&mut self) {
+        let cur = self.edit_target();
+        if let Some(it) = self.editor.inline_target {
+            if cur != Some(it) {
+                self.commit_inline_edit();
+            }
+        }
+        let frame = match cur {
+            Some(EditTarget::VideoFrame(f)) => Some(f),
+            _ => None,
+        };
+        match self.editor.last_video_frame {
+            Some(prev) if prev != frame => {
+                self.editor.selected = None;
+                self.editor.drag = None;
+                self.editor.drag_snapshotted = false;
+            }
+            _ => {}
+        }
+        self.editor.last_video_frame = Some(frame);
     }
 }

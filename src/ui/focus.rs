@@ -2,6 +2,8 @@ use crate::app::{AppState, FocusMode};
 use crate::shots::crop_from_screen_rect;
 use crate::state_view::ViewSlot;
 use crate::state_shots::CaptureState;
+use crate::editor::{EditTarget, Tool};
+use super::canvas::Geo;
 use egui::{Color32, Rect, Vec2};
 
 pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
@@ -106,6 +108,10 @@ pub fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, slot: ViewSl
     let tex_id = tex.id();
     let frame_dims = p.shown.as_ref().map(|f| (f.width, f.height));
     let armed = st.capture == CaptureState::Armed;
+    let shown_frame = st.player.as_ref().and_then(|p| p.shown.as_ref()).map(|f| f.index);
+    // A paused video frame can be annotated like a screenshot (not in full screen, not while a capture rectangle is dragged).
+    let interactive = slot == ViewSlot::Windowed && st.video_target(true).is_some();
+    let tool_busy = interactive && (st.editor.tool != Tool::Select || st.editor.drag.is_some() || st.editor.draft.is_some() || st.editor.inline_edit.is_some());
 
     let resp = ui.interact(rect, ui.make_persistent_id(("video-pane", slot as u8)), egui::Sense::click_and_drag());
     let mut view = st.view(slot);
@@ -121,7 +127,7 @@ pub fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, slot: ViewSl
     }
     // ---- pan: middle drag, Space + drag, or plain drag when zoomed and not selecting a region ----
     let space = ui.input(|i| i.key_down(egui::Key::Space));
-    let panning = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && (space || (!armed && view.is_zoomed())));
+    let panning = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && (space || (!armed && view.is_zoomed() && !tool_busy)));
     if panning {
         let d = ui.input(|i| i.pointer.delta());
         view.pan_by(d, rect, ts.x, ts.y);
@@ -140,12 +146,35 @@ pub fn video_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, slot: ViewSl
         p.set_nearest(want_nearest);
     }
     st.video_rect = Some(r);
+    // vector overlay of the annotations of exactly this frame (nothing to do - and nothing cached - for other frames)
+    if let Some(f) = shown_frame {
+        let n = st.frame_annotations.get(&f).map(|v| v.len()).unwrap_or(0);
+        if n > 0 {
+            if let Some((ov, at)) = st.overlay_tex_for(ui.ctx(), EditTarget::VideoFrame(f), r, rect) {
+                ui.painter_at(rect).image(ov.id(), at, super::shot_view::UV, Color32::WHITE);
+            }
+            let g = ui.painter_at(rect).layout_no_wrap(format!("Annotated ({n})"), egui::FontId::proportional(12.0), Color32::from_rgb(255, 235, 150));
+            let b = Rect::from_min_size(rect.left_top() + Vec2::new(8.0, 8.0), g.size() + Vec2::new(12.0, 6.0));
+            let p = ui.painter_at(rect);
+            p.rect_filled(b, 4.0, Color32::from_black_alpha(170));
+            p.galley(b.min + Vec2::new(6.0, 3.0), g, Color32::WHITE);
+        }
+    }
+    let mut used_double = false;
+    if interactive && !panning {
+        if let Some(t) = st.video_target(true) {
+            let g = Geo { r, pane: rect, scale: r.width() / ts.x };
+            used_double = super::canvas::interact(ui, &resp, g, st, t);
+            super::canvas::selection_overlay(ui, g, st, t);
+        }
+    }
     if view.is_zoomed() {
         ui.painter_at(rect).text(rect.right_top() + Vec2::new(-8.0, 8.0), egui::Align2::RIGHT_TOP, format!("{:.1}x", r.width() / ts.x), egui::FontId::monospace(12.0), Color32::from_white_alpha(170));
     }
 
     if !armed {
-        if resp.double_clicked() {
+        let annotating = interactive && (st.editor.tool != Tool::Select || st.editor.selected.is_some() || st.editor.inline_edit.is_some());
+        if resp.double_clicked() && !used_double && !annotating {
             st.toggle_fullscreen();
         }
         return;

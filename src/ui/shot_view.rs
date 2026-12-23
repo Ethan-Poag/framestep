@@ -1,8 +1,8 @@
-use crate::annotations::{dist, Annotation, Kind, Pt};
 use crate::app::{AppState, FocusMode};
-use crate::editor::{DragOp, Tool};
+use crate::editor::EditTarget;
+use super::canvas::Geo;
 use crate::shots::fit_rect;
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Color32, Rect, Sense, Vec2};
 
 pub const UV: Rect = Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
 
@@ -69,14 +69,14 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     paint_shot(ui, st, idx, &tex, r, pane);
     let scale = r.width() / ts.x;
     canvas(ui, r, pane, scale, st, idx);
-    selection_overlay(ui, r, pane, scale, st, idx);
+    super::canvas::selection_overlay(ui, Geo { r, pane, scale }, st, EditTarget::Shot(idx));
     if view.is_zoomed() {
         ui.painter_at(pane).text(pane.right_top() + Vec2::new(-8.0, 8.0), egui::Align2::RIGHT_TOP, format!("{:.1}x", scale), egui::FontId::monospace(12.0), Color32::from_white_alpha(190));
     }
 
     if st.confirm_delete == Some(idx) {
         egui::Window::new("Delete screenshot?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ui.ctx(), |ui| {
-            ui.label(format!("Delete {} and its files from the .framestep folder?", st.shots[idx].meta.id));
+            ui.label(format!("Delete {} (its PNG and annotations) from the project?", st.shots[idx].meta.id));
             ui.horizontal(|ui| {
                 if ui.button("Delete").clicked() {
                     st.delete_shot(idx);
@@ -151,147 +151,5 @@ fn canvas(ui: &mut egui::Ui, r: Rect, pane: Rect, scale: f32, st: &mut AppState,
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         return;
     }
-    let to_img = |p: Pos2| -> Pt { [(p.x - r.min.x) / scale, (p.y - r.min.y) / scale] };
-    let to_screen = |q: Pt| -> Pos2 { Pos2::new(r.min.x + q[0] * scale, r.min.y + q[1] * scale) };
-    let tool = st.editor.tool;
-    if resp.hovered() || resp.dragged() {
-        ui.ctx().set_cursor_icon(match tool {
-            Tool::Select => egui::CursorIcon::Default,
-            Tool::Text => egui::CursorIcon::Text,
-            _ => egui::CursorIcon::Crosshair,
-        });
-    }
-    let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.hovered() && !space;
-    let pointer = ui.input(|i| i.pointer.latest_pos());
-    let tol = 6.0 / scale;
-    if pressed {
-        st.auto_return.cancel();
-        if let Some(pp) = pointer {
-            let p = to_img(pp);
-            match tool {
-                Tool::Select => {
-                    st.editor.drag = None;
-                    st.editor.drag_snapshotted = false;
-                    if let Some(i) = st.selected_ann_index(idx) {
-                        let short = st.short_of(idx);
-                        for (hi, h) in st.shots[idx].meta.annotations[i].handles(short).iter().enumerate() {
-                            if dist([pp.x, pp.y], [to_screen(*h).x, to_screen(*h).y]) < 9.0 {
-                                st.editor.drag = Some(DragOp::Handle(hi));
-                                break;
-                            }
-                        }
-                    }
-                    if st.editor.drag.is_none() {
-                        if st.select_at(idx, p, tol).is_some() {
-                            st.editor.drag = Some(DragOp::Move);
-                        }
-                    }
-                }
-                Tool::Text => {
-                    let size = crate::annotations::text_frac(st.editor.text_size);
-                    let id = st.add_annotation(idx, Kind::Text { pos: p, text: "Text".into(), size, bg: None });
-                    let _ = id;
-                    st.editor.focus_text = true;
-                    st.editor.tool = Tool::Select;
-                }
-                _ => {
-                    // start drawing: the draft lives in the list so the composite shows it live
-                    let kind = match tool {
-                        Tool::Rect => Kind::Rect { a: p, b: p },
-                        Tool::Ellipse => Kind::Ellipse { a: p, b: p },
-                        Tool::Arrow => Kind::Arrow { from: p, to: p },
-                        Tool::Line => Kind::Line { from: p, to: p },
-                        _ => Kind::Freehand { points: vec![p] },
-                    };
-                    let id = st.add_annotation(idx, kind);
-                    st.editor.draft = Some(id);
-                }
-            }
-        }
-    }
-    if resp.dragged() {
-        if let Some(pp) = pointer {
-            let p = to_img(pp);
-            if let Some(did) = st.editor.draft {
-                if let Some(i) = st.shots[idx].meta.annotations.iter().position(|a| a.id == did) {
-                    match &mut st.shots[idx].meta.annotations[i].kind {
-                        Kind::Rect { b, .. } | Kind::Ellipse { b, .. } => *b = p,
-                        Kind::Arrow { to, .. } | Kind::Line { to, .. } => *to = p,
-                        Kind::Freehand { points } => {
-                            if points.last().map(|l| dist(*l, p) > 1.5).unwrap_or(true) {
-                                points.push(p);
-                            }
-                        }
-                        _ => {}
-                    }
-                    st.touch(idx);
-                }
-            } else if let (Some(op), Some(i)) = (st.editor.drag, st.selected_ann_index(idx)) {
-                let d = resp.drag_delta();
-                if d != Vec2::ZERO {
-                    if !st.editor.drag_snapshotted {
-                        st.edit_snapshot(idx);
-                        st.editor.drag_snapshotted = true;
-                    }
-                    let short = st.short_of(idx);
-                    let a = &mut st.shots[idx].meta.annotations[i];
-                    match op {
-                        DragOp::Move => a.translate([d.x / scale, d.y / scale]),
-                        DragOp::Handle(h) => a.move_handle(h, p, short),
-                    }
-                    st.touch(idx);
-                }
-            }
-        }
-    }
-    if resp.drag_stopped() {
-        if let Some(did) = st.editor.draft.take() {
-            // discard accidental clicks (tiny shapes) and their undo step
-            let short = st.short_of(idx);
-            let tiny = st.shots[idx].meta.annotations.iter().find(|a| a.id == did).map(|a| {
-                let b = a.bounds(short);
-                !matches!(a.kind, Kind::Freehand { .. }) && (b[2] - b[0]).abs() < 3.0 && (b[3] - b[1]).abs() < 3.0
-            });
-            if tiny == Some(true) {
-                st.shots[idx].meta.annotations.retain(|a| a.id != did);
-                st.undo_discard(idx);
-                st.editor.selected = None;
-            }
-        }
-        st.editor.drag = None;
-        st.editor.drag_snapshotted = false;
-        st.flush_dirty();
-    }
-    if resp.clicked() && tool == Tool::Select {
-        // plain click on empty space already deselected on press
-    }
-}
-
-fn selection_overlay(ui: &mut egui::Ui, r: Rect, pane: Rect, scale: f32, st: &AppState, idx: usize) {
-    let Some(i) = st.selected_ann_index(idx) else { return };
-    let a: &Annotation = &st.shots[idx].meta.annotations[i];
-    let short = st.short_of(idx);
-    let b = a.bounds(short);
-    let pad = a.width * short * 0.5 * scale + 3.0;
-    let br = Rect::from_min_max(
-        Pos2::new(r.min.x + b[0] * scale - pad, r.min.y + b[1] * scale - pad),
-        Pos2::new(r.min.x + b[2] * scale + pad, r.min.y + b[3] * scale + pad),
-    );
-    let p = ui.painter_at(pane.expand(6.0).intersect(r.expand(12.0)));
-    let stroke = Stroke::new(1.0, Color32::from_rgb(80, 170, 255));
-    // dashed outline
-    for (s, e) in [(br.left_top(), br.right_top()), (br.right_top(), br.right_bottom()), (br.right_bottom(), br.left_bottom()), (br.left_bottom(), br.left_top())] {
-        p.extend(Shape_dashed(s, e, stroke));
-    }
-    for h in a.handles(short) {
-        let c = Pos2::new(r.min.x + h[0] * scale, r.min.y + h[1] * scale);
-        let hr = Rect::from_center_size(c, Vec2::splat(9.0));
-        p.rect_filled(hr, 1.0, Color32::WHITE);
-        p.rect_stroke(hr, 1.0, Stroke::new(1.5, Color32::from_rgb(80, 170, 255)), egui::StrokeKind::Middle);
-    }
-}
-
-#[allow(non_snake_case)]
-fn Shape_dashed(a: Pos2, b: Pos2, stroke: Stroke) -> Vec<egui::Shape> {
-    egui::Shape::dashed_line(&[a, b], stroke, 5.0, 4.0)
+    super::canvas::interact(ui, &resp, Geo { r, pane, scale }, st, EditTarget::Shot(idx));
 }

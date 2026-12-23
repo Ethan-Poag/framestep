@@ -20,6 +20,7 @@ pub mod render;
 pub mod settings;
 pub mod shots;
 pub mod state_flags;
+pub mod state_open;
 pub mod state_update;
 pub mod state_view;
 pub mod update;

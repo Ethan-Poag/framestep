@@ -69,6 +69,8 @@ pub enum SettingsTab {
 pub enum FolderTarget {
     Browser,
     ExportFolder,
+    /// Where to copy the video into a new project folder (after moving it failed).
+    ProjectCopy,
 }
 
 pub struct AppState {
@@ -138,6 +140,21 @@ pub struct AppState {
     pub welcome_tab: WelcomeTab,
     /// Space was pressed while zoomed: Some(false) = waiting (play/pause fires on release), Some(true) = used for panning.
     pub space_pending: Option<bool>,
+    // ---- v0.2 projects ----
+    /// Annotations drawn on paused video frames of the open project, by exact frame number.
+    pub frame_annotations: std::collections::BTreeMap<usize, Vec<crate::annotations::Annotation>>,
+    /// Bumped whenever any video-frame annotation changes (invalidates the video overlay texture).
+    pub frame_rev: u64,
+    pub video_overlay_cache: Option<(OverlayKey, egui::TextureHandle)>,
+    /// Time of the last `Screenshots/` rescan.
+    pub last_rescan: f64,
+    /// (name, size, mtime) of the PNGs in `Screenshots/` at the last scan: the periodic rescan is skipped while it is unchanged.
+    pub scan_sig: Vec<(String, u64, u128)>,
+    /// "Create a project folder and move the video into it?" waiting for an answer.
+    pub move_confirm: Option<crate::state_open::MoveConfirm>,
+    /// Moving failed (nothing was changed): offer the verified copy instead.
+    pub move_failure: Option<crate::state_open::MoveFailure>,
+    pub video_dialog: Option<Receiver<Option<PathBuf>>>,
 }
 
 /// (shot id, revision, canvas w, h, scale x, scale y, offset x, offset y) in hundredths.
@@ -160,6 +177,8 @@ impl AppState {
             self.check_flags_against_video();
         }
         self.flush_dirty_if_idle(now);
+        self.sync_edit_target();
+        self.rescan_if_due(now);
         if self.auto_return.expired(now) {
             self.focus_mode = FocusMode::TileGrid;
         }
@@ -173,6 +192,25 @@ impl AppState {
             self.mark_settings_dirty();
         }
         self.save_settings_if_due(now);
+    }
+
+    /// How often `Screenshots/` is re-read while the app is idle (seconds).
+    pub const RESCAN_INTERVAL: f64 = 2.0;
+
+    /// Periodic rescan of `Screenshots/` (renames, deletions and files added outside FrameStep), only while nothing
+    /// is being dragged, drawn or typed.
+    fn rescan_if_due(&mut self, now: f64) {
+        if now - self.last_rescan < Self::RESCAN_INTERVAL || !self.project.as_ref().map(|p| p.is_project_layout()).unwrap_or(false) {
+            return;
+        }
+        let ed = &self.editor;
+        if ed.drag.is_some() || ed.draft.is_some() || ed.inline_edit.is_some() || self.capture_drag.is_some() {
+            return;
+        }
+        self.last_rescan = now;
+        if self.screenshots_signature() != self.scan_sig {
+            self.rescan_shots();
+        }
     }
 
     pub fn mark_settings_dirty(&mut self) {
@@ -220,6 +258,8 @@ impl AppState {
         self.capture = CaptureState::Idle;
         self.video_view.reset();
         self.auto_return.cancel();
+        self.commit_inline_edit();
+        self.flush_dirty();
         self.load_project_for_player();
         self.load_flags();
         self.flags_checked = false;
@@ -241,6 +281,7 @@ impl AppState {
         let start = match target {
             FolderTarget::Browser => self.browser.dir.clone(),
             FolderTarget::ExportFolder => self.export_dir().unwrap_or_else(|| self.browser.dir.clone()),
+            FolderTarget::ProjectCopy => self.move_failure.as_ref().and_then(|f| f.path.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| self.browser.dir.clone()),
         };
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -262,7 +303,8 @@ pub struct FrameStepApp {
 impl FrameStepApp {
     /// `arg` may be a video file (opens it and browses its folder) or a folder.
     pub fn new(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>) -> Self {
-        Self::new_with_settings_dir(ctx, arg, start_frame, crate::settings::config_dir())
+        // the real program: a video given on the command line goes through the project flow (confirm, create project)
+        Self::build(ctx, arg, start_frame, crate::settings::config_dir(), true)
     }
 
     /// Like `new`, but with settings in a throw-away folder (used by tests).
@@ -275,7 +317,13 @@ impl FrameStepApp {
         Self::new_with_settings_dir(ctx, arg, start_frame, dir)
     }
 
+    /// Opens the video directly (no project folder is created for a loose video; a video inside a v0.2 project
+    /// still loads that project). Use `request_open_video` for the full user flow.
     pub fn new_with_settings_dir(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>, settings_dir: PathBuf) -> Self {
+        Self::build(ctx, arg, start_frame, settings_dir, false)
+    }
+
+    fn build(ctx: &egui::Context, arg: Option<PathBuf>, start_frame: Option<usize>, settings_dir: PathBuf, via_project: bool) -> Self {
         let settings = Settings::load_from(&settings_dir);
         let remembered = settings.last_folder.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
         let (dir, video) = match arg {
@@ -344,11 +392,24 @@ impl FrameStepApp {
             update_rt: Default::default(),
             welcome_tab: WelcomeTab::Guide,
             space_pending: None,
+            frame_annotations: Default::default(),
+            frame_rev: 0,
+            video_overlay_cache: None,
+            last_rescan: 0.0,
+            scan_sig: vec![],
+            move_confirm: None,
+            move_failure: None,
+            video_dialog: None,
         };
         st.sync_editor_from_settings();
         st.welcome_open = st.settings.show_welcome;
         if let Some(v) = video {
-            st.open_video(crate::clean_canonical(&v));
+            let v = crate::clean_canonical(&v);
+            if via_project {
+                st.request_open_video(v);
+            } else {
+                st.open_video(v);
+            }
             if let Some(p) = st.player.as_mut() {
                 p.goto_on_open = start_frame;
             }
@@ -358,7 +419,8 @@ impl FrameStepApp {
 
     /// Dispatch key presses through the rebindable hotkey map.
     fn hotkeys(&mut self, ctx: &egui::Context) {
-        if self.st.rebinding.is_some() || ctx.egui_wants_keyboard_input() {
+        // typing (also in the in-place canvas editor) must never trigger single-key hotkeys
+        if self.st.rebinding.is_some() || ctx.egui_wants_keyboard_input() || self.st.editor.inline_edit.is_some() {
             return;
         }
         let events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
@@ -389,6 +451,13 @@ impl FrameStepApp {
                     }
                     continue;
                 }
+            }
+            if key == egui::Key::Enter && pressed && !repeat && !m.any() {
+                // Enter on a selected text annotation edits it in place (the key must not also reach the new TextEdit)
+                if self.st.enter_inline_on_selected() {
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                }
+                continue;
             }
             if pressed {
                 // OS key auto-repeat only makes sense for frame stepping; toggles (F11, Esc, Space, ...) must fire once
@@ -461,7 +530,12 @@ impl FrameStepApp {
                 Ok(Some(p)) => {
                     self.st.folder_dialog = None;
                     match target {
-                        FolderTarget::Browser => self.st.browser.navigate(p),
+                        FolderTarget::Browser => self.st.open_folder(p),
+                        FolderTarget::ProjectCopy => {
+                            if let Some(f) = self.st.move_failure.clone() {
+                                self.st.copy_into_project(f.path, &p);
+                            }
+                        }
                         FolderTarget::ExportFolder => {
                             self.st.settings.export.folder = Some(p.display().to_string());
                             self.st.mark_settings_dirty();
@@ -472,9 +546,30 @@ impl FrameStepApp {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
+        if let Some(rx) = &self.st.video_dialog {
+            match rx.try_recv() {
+                Ok(Some(p)) => {
+                    self.st.video_dialog = None;
+                    self.st.request_open_video(p);
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => self.st.video_dialog = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // files dropped onto the window: a video opens (project flow), a folder opens its project or is browsed
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if let Some(first) = dropped.first() {
+            if dropped.len() > 1 {
+                self.st.toast(format!("{} files dropped - opening the first one", dropped.len()));
+            }
+            self.st.handle_dropped(first.clone());
+        }
         let now = ctx.input(|i| i.time);
         self.st.update_timers(now);
         self.persist_layout(now);
+        if self.st.project.as_ref().map(|p| p.is_project_layout()).unwrap_or(false) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(AppState::RESCAN_INTERVAL));
+        }
         if self.st.auto_return.pending() || self.st.toast.is_some() || self.st.settings_dirty_since.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -502,7 +597,13 @@ impl FrameStepApp {
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("Open folder…").clicked() {
+                    let tip = self.st.tip("Open Video…", Action::OpenVideo);
+                    if ui.button(tip).clicked() {
+                        self.st.open_video_dialog();
+                        ui.close();
+                    }
+                    let tip = self.st.tip("Open Folder…", Action::OpenFolder);
+                    if ui.button(tip).clicked() {
                         self.st.pick_folder();
                         ui.close();
                     }
@@ -568,5 +669,7 @@ impl FrameStepApp {
         crate::ui::welcome::show(&ctx, &mut self.st);
         crate::ui::update_dialog::show(&ctx, &mut self.st);
         crate::ui::about::show(&ctx, &mut self.st);
+        crate::ui::project_dialogs::show(&ctx, &mut self.st);
+        crate::ui::project_dialogs::drop_overlay(&ctx);
     }
 }

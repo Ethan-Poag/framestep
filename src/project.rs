@@ -417,6 +417,35 @@ impl Project {
         self.save_manifest(&m)
     }
 
+    /// Persist one screenshot record: into `Screenshots/annotations.json` for a v0.2 project, else the legacy `shots/<id>.json`.
+    pub fn save_shot(&self, shot: &Shot) -> io::Result<()> {
+        if self.is_project_layout() { self.upsert_manifest_shot(shot) } else { self.save_shot_meta(shot) }
+    }
+
+    /// A shot id (`<base>`, `<base>_2`, ...) used by no manifest record and no PNG in `Screenshots/`.
+    pub fn unique_shot_id_v2(&self, base: &str) -> String {
+        let manifest = self.load_manifest();
+        let dir = self.screenshots_dir();
+        let mut id = base.to_string();
+        let mut n = 2;
+        while manifest.shots.iter().any(|s| s.id == id) || dir.join(format!("{id}.png")).exists() {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        id
+    }
+
+    /// Delete a screenshot made in-app: its virgin PNG (at `png`) and its manifest record. Exports beside it are kept.
+    pub fn delete_shot_v2(&self, uuid: &str, png: &Path) {
+        let _ = std::fs::remove_file(png);
+        let mut m = self.load_manifest();
+        let before = m.shots.len();
+        m.shots.retain(|s| s.uuid != uuid);
+        if m.shots.len() != before {
+            let _ = self.save_manifest(&m);
+        }
+    }
+
     /// An unused `<base>.png` name in `Screenshots/` (`<base>_2.png`, ...).
     pub fn unique_screenshot_name(&self, base: &str) -> String {
         let dir = self.screenshots_dir();
