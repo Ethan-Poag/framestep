@@ -98,7 +98,8 @@ fn png_export_without_annotations_is_byte_identical_and_same_size() {
     let c = CropRect { x: 21, y: 17, w: 143, h: 87 };
     let idx = app.st.capture_crop(c, 0.0).unwrap();
     // hide the stamp: nothing is drawn, the export must equal the pristine crop
-    app.st.select_at(idx, [10.0, 10.0], 3.0).unwrap();
+    let b = app.st.shots[idx].meta.annotations[0].bounds(c.w.min(c.h) as f32);
+    app.st.select_at(idx, [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], 3.0).unwrap();
     assert!(app.st.delete_selected(idx));
     let out_dir = app.st.export_dir().unwrap();
     let png = app.st.export_shot(idx, false, &out_dir).unwrap();

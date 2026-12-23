@@ -13,12 +13,12 @@ pub type Rgba = [u8; 4];
 // The UI works with a unitless "size" (1..=20) that maps linearly to the fraction.
 /// Stroke fraction per unit of the stroke slider: size 4 -> 1.4 % of the shorter side.
 pub const STROKE_UNIT: f32 = 0.0035;
-/// Text fraction per unit of the text-size slider: size 6 -> 6 % of the shorter side.
+/// Text fraction per unit of the text-size slider: size 3 -> 3 % of the shorter side.
 pub const TEXT_UNIT: f32 = 0.01;
 pub const SIZE_MIN: f32 = 1.0;
 pub const SIZE_MAX: f32 = 20.0;
 pub const DEFAULT_STROKE_SIZE: f32 = 4.0;
-pub const DEFAULT_TEXT_SIZE: f32 = 6.0;
+pub const DEFAULT_TEXT_SIZE: f32 = 3.0;
 /// Version of the annotation/shot JSON format that uses fractions.
 pub const FORMAT_VERSION: u32 = 2;
 

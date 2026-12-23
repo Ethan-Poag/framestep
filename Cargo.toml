@@ -1,6 +1,6 @@
 [package]
 name = "framestep"
-version = "0.1.4"
+version = "0.2.0"
 edition = "2021"
 description = "Free, open-source, cross-platform frame-accurate video player for research and analysis: step frame by frame, flag moments, capture annotated native-pixel screenshots"
 license = "MIT"

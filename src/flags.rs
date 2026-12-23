@@ -12,6 +12,12 @@ pub struct Flag {
     pub time: f64,
     pub label: String,
     pub color: Rgba,
+    /// Created automatically when the first annotation was added to this frame.
+    #[serde(default)]
+    pub auto_annotation: bool,
+    /// The user renamed an auto-created flag: it is then never removed automatically.
+    #[serde(default)]
+    pub auto_renamed: bool,
 }
 
 /// Per-video data stored in `.framestep/videos/<file>.json`.
@@ -36,15 +42,55 @@ pub const PALETTE: [Rgba; 6] = [
 ];
 
 /// A flag list kept sorted by (frame, id).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Flags {
     pub items: Vec<Flag>,
+    /// Number given to the next auto-created "Annotation N" flag (starts at 1, never reused).
+    pub next_annotation_flag: u32,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        Self { items: vec![], next_annotation_flag: 1 }
+    }
+}
+
+pub fn default_next_annotation_flag() -> u32 {
+    1
 }
 
 impl Flags {
     pub fn from_vec(mut v: Vec<Flag>) -> Self {
         v.sort_by_key(|f| (f.frame, f.id));
-        Self { items: v }
+        Self { items: v, next_annotation_flag: 1 }
+    }
+
+    pub fn from_vec_with_counter(v: Vec<Flag>, next_annotation_flag: u32) -> Self {
+        let mut f = Self::from_vec(v);
+        f.next_annotation_flag = next_annotation_flag.max(1);
+        f
+    }
+
+    /// Keep the frame's auto "Annotation N" flag in step with its annotation count.
+    /// Returns true if the flag list changed.
+    pub fn on_frame_annotations_changed(&mut self, frame: usize, count: usize, time: f64) -> bool {
+        if count > 0 {
+            if self.items.iter().any(|f| f.frame == frame && f.auto_annotation) {
+                return false;
+            }
+            let n = self.next_annotation_flag.max(1);
+            self.next_annotation_flag = n + 1;
+            let id = self.add(frame, time, &format!("Annotation {n}"));
+            if let Some(f) = self.get_mut(id) {
+                f.auto_annotation = true;
+                f.auto_renamed = false;
+            }
+            true
+        } else {
+            let before = self.items.len();
+            self.items.retain(|f| !(f.frame == frame && f.auto_annotation && !f.auto_renamed));
+            self.items.len() != before
+        }
     }
 
     fn next_id(&self) -> u32 {
@@ -56,7 +102,7 @@ impl Flags {
         let id = self.next_id();
         let label = if label.trim().is_empty() { format!("Flag {id}") } else { label.to_string() };
         let color = PALETTE[(id as usize - 1) % PALETTE.len()];
-        self.items.push(Flag { id, frame, time, label, color });
+        self.items.push(Flag { id, frame, time, label, color, auto_annotation: false, auto_renamed: false });
         self.items.sort_by_key(|f| (f.frame, f.id));
         id
     }
@@ -70,7 +116,10 @@ impl Flags {
     }
 
     pub fn rename(&mut self, id: u32, label: &str) -> bool {
-        self.get_mut(id).map(|f| f.label = label.to_string()).is_some()
+        self.get_mut(id).map(|f| {
+            f.label = label.to_string();
+            f.auto_renamed = true;
+        }).is_some()
     }
 
     pub fn remove(&mut self, id: u32) -> Option<Flag> {

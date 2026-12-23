@@ -246,9 +246,80 @@ pub fn export_bytes(base: &image::RgbaImage, shot: &crate::shots::Shot, opts: &E
             ("SecondAndFrame", format!("{}s frame{}", shot.second, shot.frame_in_second)),
             ("CropRect", format!("{},{},{},{}", shot.crop.x, shot.crop.y, shot.crop.w, shot.crop.h)),
         ];
-        encode_png_with_meta(&img, &png_metadata(&p, opts.border, &src))?
+        let mut meta = png_metadata(&p, opts.border, &src);
+        add_role_tags(&mut meta, crate::pngmeta::ROLE_EXPORT, &shot.uuid);
+        encode_png_with_meta(&img, &meta)?
     };
     Ok((bytes, suffix, p))
+}
+
+/// `FrameStep-Role` and `FrameStep-Source-Shot-ID` chunks so a rescan of `Screenshots/` ignores exports.
+fn add_role_tags(meta: &mut Vec<(String, String)>, role: &str, uuid: &str) {
+    meta.push((crate::pngmeta::KEY_ROLE.into(), role.into()));
+    if !uuid.is_empty() {
+        meta.push((crate::pngmeta::KEY_SOURCE_SHOT_ID.into(), uuid.into()));
+    }
+}
+
+/// Is the shot cropped from its video frame?
+pub fn is_cropped(shot: &crate::shots::Shot) -> bool {
+    let c = shot.crop;
+    c.x != 0 || c.y != 0 || c.w < shot.frame_size[0] || c.h < shot.frame_size[1]
+}
+
+/// Cropped and/or scaled: then a matching un-annotated "(clean)" file is written too.
+pub fn needs_clean_copy(shot: &crate::shots::Shot, plan: &ExportPlan, base: &image::RgbaImage) -> bool {
+    is_cropped(shot) || plan.mode != ExportMode::Native || plan.out_w != base.width() || plan.out_h != base.height()
+}
+
+/// Smallest `N >= 1` such that neither `<stem> with notes N.<ext>` nor `<stem> with notes N (clean).<ext>` exists in `dir`.
+pub fn next_notes_number(dir: &std::path::Path, stem: &str, ext: &str) -> u32 {
+    (1u32..).find(|n| !dir.join(format!("{stem} with notes {n}.{ext}")).exists() && !dir.join(format!("{stem} with notes {n} (clean).{ext}")).exists()).unwrap()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportedFiles {
+    pub annotated: std::path::PathBuf,
+    pub clean: Option<std::path::PathBuf>,
+}
+
+/// Export one screenshot beside its virgin: `<virgin stem> with notes N.<ext>` plus, when the shot is cropped and/or
+/// scaled, `<virgin stem> with notes N (clean).<ext>` rendered with the same crop, size, border and pixel replication but
+/// no annotations. Never overwrites a file and never touches the virgin.
+pub fn export_beside_virgin(base: &image::RgbaImage, shot: &crate::shots::Shot, opts: &ExportOptions, dir: &std::path::Path, virgin_stem: &str) -> Result<ExportedFiles, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let ext = if opts.jpeg { "jpg" } else { "png" };
+    let (annotated_bytes, _suffix, plan) = export_bytes(base, shot, opts)?;
+    let clean_bytes = if needs_clean_copy(shot, &plan, base) {
+        let img = crate::render::render_export(base, &[], &plan, opts.border);
+        Some(if opts.jpeg {
+            crate::render::encode(&img, true, opts.quality)?
+        } else {
+            let mut meta: Vec<(String, String)> = png_metadata(&plan, opts.border, &[("Source", shot.video.clone())]);
+            meta.retain(|(k, _)| k != "FrameStep.Annotations");
+            meta.push(("FrameStep.Annotations".into(), "none (clean copy)".into()));
+            add_role_tags(&mut meta, crate::pngmeta::ROLE_EXPORT_CLEAN, &shot.uuid);
+            encode_png_with_meta(&img, &meta)?
+        })
+    } else {
+        None
+    };
+    let n = next_notes_number(dir, virgin_stem, ext);
+    let annotated = dir.join(format!("{virgin_stem} with notes {n}.{ext}"));
+    let clean_path = clean_bytes.as_ref().map(|_| dir.join(format!("{virgin_stem} with notes {n} (clean).{ext}")));
+    let write_new = |path: &std::path::Path, bytes: &[u8]| -> Result<(), String> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        f.write_all(bytes).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write_new(&annotated, &annotated_bytes)?;
+    if let (Some(p), Some(b)) = (&clean_path, &clean_bytes) {
+        if let Err(e) = write_new(p, b) {
+            let _ = std::fs::remove_file(&annotated);
+            return Err(e);
+        }
+    }
+    Ok(ExportedFiles { annotated, clean: clean_path })
 }
 
 #[cfg(test)]

@@ -206,6 +206,8 @@ pub struct Settings {
     pub nearest_when_zoomed: bool,
     /// Show the welcome / how-to dialog when FrameStep starts (the dialog has a "Don't show this again" box).
     pub show_welcome: bool,
+    /// Ask before moving a loose video into its own project folder (the dialog has a "Don't ask again" box).
+    pub confirm_project_move: bool,
     /// Check GitHub for a newer release at start-up (at most once a day).
     pub auto_update_check: bool,
     /// Unix time of the last update check, and a version the user chose to skip.
@@ -233,6 +235,7 @@ impl Default for Settings {
             audio_default: true,
             nearest_when_zoomed: true,
             show_welcome: true,
+            confirm_project_move: true,
             auto_update_check: true,
             last_update_check: 0,
             skipped_version: None,

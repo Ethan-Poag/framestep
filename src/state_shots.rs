@@ -90,7 +90,7 @@ impl AppState {
         anns.push(default_stamp(next_id(&anns), stamp, pristine.width(), pristine.height(), &self.settings.stamp));
         let shot = Shot {
             version: crate::annotations::FORMAT_VERSION,
-            id,
+            id: id.clone(),
             video: file_name,
             frame: n,
             second: sec,
@@ -99,6 +99,9 @@ impl AppState {
             frame_size: [frame.width, frame.height],
             created: unix_now(),
             annotations: anns,
+            uuid: crate::pngmeta::new_uuid(),
+            pixel_hash: crate::pngmeta::pixel_hash(&pristine),
+            last_filename: format!("{id}.png"),
         };
         project.save_new_shot(&shot, &pristine).map_err(|e| format!("saving screenshot: {e}"))?;
         self.project = Some(project);
@@ -209,6 +212,13 @@ impl AppState {
         self.flush_dirty();
         let img = self.ensure_image(idx).ok_or("cannot load image")?;
         let opts = crate::export::ExportOptions::from_settings(&self.settings.export).with_jpeg(jpeg);
+        if let Some(project) = self.project.clone().filter(|p| p.is_project_layout()) {
+            // v0.2 project: "<virgin stem> with notes N" (+ "(clean)") beside the virgin, following Explorer renames.
+            let meta = &self.shots[idx].meta;
+            let virgin = project.virgin_path(meta);
+            let stem = virgin.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| meta.id.clone());
+            return crate::export::export_beside_virgin(&img, meta, &opts, dir, &stem).map(|f| f.annotated);
+        }
         let (bytes, suffix, _plan) = crate::export::export_bytes(&img, &self.shots[idx].meta, &opts)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let path = dir.join(format!("{}{}.{}", self.shots[idx].meta.id, suffix, if jpeg { "jpg" } else { "png" }));
@@ -223,7 +233,7 @@ impl AppState {
 
 /// Automatic stamp font size: this fraction of the crop's shorter side (shrunk if the text would
 /// be wider than 92 % of the crop).
-pub const AUTO_STAMP_FRAC: f32 = 0.055;
+pub const AUTO_STAMP_FRAC: f32 = 0.03;
 
 /// Default stamp object for a new screenshot of `w x h`. Everything is relative to the crop:
 /// font size (fraction of the shorter side; unitless setting x TEXT_UNIT, 0 = automatic) and margin

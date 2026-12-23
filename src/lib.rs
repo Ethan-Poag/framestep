@@ -14,6 +14,7 @@ pub mod hotkeys;
 pub mod media;
 pub mod playback;
 pub mod player;
+pub mod pngmeta;
 pub mod project;
 pub mod render;
 pub mod settings;

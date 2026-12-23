@@ -138,8 +138,9 @@ fn capture_saves_stamped_native_crop_and_reloads() {
     // flattened export has the stamp burned in (pixels differ from pristine inside the stamp box)
     let flat = app.st.flattened(idx).unwrap();
     assert_eq!(flat.dimensions(), pristine.dimensions());
+    // (default stamp is size 3 = 3 % of the shorter side since v0.2.0, so fewer pixels than the old size 5.5)
     let changed = flat.pixels().zip(pristine.pixels()).filter(|(a, b)| a != b).count();
-    assert!(changed > 500, "stamp should change many pixels, changed {changed}");
+    assert!(changed > 300, "stamp should change many pixels, changed {changed}");
     // outside the stamp's box (bottom-right corner) nothing changes
     assert_eq!(flat.get_pixel(199, 119), pristine.get_pixel(199, 119));
     let exported = app.st.export_shot(idx, false, &proj.exports_dir()).unwrap();

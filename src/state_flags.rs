@@ -9,7 +9,12 @@ impl AppState {
         self.flags = Flags::default();
         self.flag_editing = None;
         let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
-        if let Some(vd) = pr.load_video_data(&p.file_name) {
+        if pr.is_project_layout() {
+            if let Some(d) = pr.load_project_data() {
+                self.flags = Flags::from_vec_with_counter(d.flags, d.next_annotation_flag);
+                self.saved_frame_count = d.frame_count;
+            }
+        } else if let Some(vd) = pr.load_video_data(&p.file_name) {
             self.flags = Flags::from_vec(vd.flags);
             self.saved_frame_count = vd.frame_count;
         } else {
@@ -28,6 +33,17 @@ impl AppState {
 
     fn save_flags(&mut self) {
         let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        if pr.is_project_layout() {
+            let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
+            d.frame_count = p.frame_count().max(self.saved_frame_count);
+            d.flags = self.flags.items.clone();
+            d.next_annotation_flag = self.flags.next_annotation_flag;
+            if let Err(e) = pr.save_project_data(&d) {
+                let m = format!("Cannot save flags: {e}");
+                self.toast(m);
+            }
+            return;
+        }
         let vd = VideoData { version: 1, file: p.file_name.clone(), frame_count: p.frame_count().max(self.saved_frame_count), flags: self.flags.items.clone() };
         if let Err(e) = pr.save_video_data(&vd) {
             let m = format!("Cannot save flags: {e}");
@@ -99,5 +115,28 @@ impl AppState {
         let id = self.flags.prev_before(cur)?.id;
         self.jump_to_flag(id);
         Some(id)
+    }
+
+    /// Store the annotations of video frame `frame` (empty removes the entry) in `framestep.json` and keep the
+    /// frame's auto "Annotation N" flag in step. No-op outside a v0.2 project.
+    pub fn set_frame_annotations(&mut self, frame: usize, anns: Vec<crate::annotations::Annotation>) {
+        let time = self.frame_time(frame);
+        self.flags.on_frame_annotations_changed(frame, anns.len(), time);
+        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        if !pr.is_project_layout() {
+            return;
+        }
+        let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
+        if anns.is_empty() {
+            d.frame_annotations.remove(&frame);
+        } else {
+            d.frame_annotations.insert(frame, anns);
+        }
+        d.flags = self.flags.items.clone();
+        d.next_annotation_flag = self.flags.next_annotation_flag;
+        if let Err(e) = pr.save_project_data(&d) {
+            let m = format!("Cannot save annotations: {e}");
+            self.toast(m);
+        }
     }
 }

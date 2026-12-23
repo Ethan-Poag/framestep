@@ -154,6 +154,15 @@ pub struct Shot {
     pub created: u64,
     #[serde(default)]
     pub annotations: Vec<Annotation>,
+    /// Stable identity (also embedded in the virgin PNG as `FrameStep-Shot-ID`). Empty in legacy files.
+    #[serde(default)]
+    pub uuid: String,
+    /// SHA-256 of the virgin PNG's raw RGBA pixels (fallback match if the PNG metadata was stripped).
+    #[serde(default)]
+    pub pixel_hash: String,
+    /// File name of the virgin PNG in `Screenshots/` the last time we saw it (follows Explorer renames).
+    #[serde(default)]
+    pub last_filename: String,
 }
 
 impl Shot {
