@@ -1,5 +1,8 @@
 //! Generates the app icon (assets/icons/framestep.svg, PNGs and the Windows .ico) from one shape
-//! list, so SVG and bitmaps always match. Run: `cargo run --release --example make_icon`.
+//! list, so SVG and bitmaps always match.
+//!
+//! LEGACY: the app icon is now the pygmy killer whale artwork stored in assets/icons/. This example
+//! refuses to run unless `--restore-old-whale-tail` is passed, so it cannot overwrite the current icon by accident.
 
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, SpreadMode, Transform};
 
@@ -138,6 +141,16 @@ fn ico(sizes: &[u32]) -> Vec<u8> {
 }
 
 fn main() {
+    // Since the pygmy killer whale artwork became the app icon, assets/icons/ holds that image
+    // (PNG-compressed .ico with 16..256 px). This generator still draws the OLD whale-tail icon and
+    // would overwrite it, so it only runs when explicitly asked.
+    if !std::env::args().any(|a| a == "--restore-old-whale-tail") {
+        eprintln!(
+            "make_icon: refused. assets/icons/ holds the current app icon artwork; this generator draws the old whale-tail icon.\n\
+             Pass --restore-old-whale-tail to overwrite assets/icons/ with the old whale-tail icon."
+        );
+        std::process::exit(2);
+    }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("framestep.svg"), svg()).unwrap();

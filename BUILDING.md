@@ -49,7 +49,10 @@ On Windows `framestep.exe` is a GUI-subsystem program; `--help`/`--version`/erro
 and write there (nothing is shown when started by double-click, which is fine). The prompt may return before the text is printed.
 
 * Icon sources: `assets/icons/framestep.svg`, `framestep-{48,128,256}.png`, `framestep.ico` - all generated from one shape list by
-  `cargo run --release --example make_icon` (no external tools). The window icon is embedded in the binary (`with_icon`).
+  `cargo run --release --example make_icon` (no external tools).
+  **Since the pygmy killer whale artwork became the app icon**, the PNGs and `framestep.ico` (16, 24, 32, 48, 64, 128, 256 px,
+  PNG-compressed; 16 and 24 px use a face-and-ears crop) are made from that artwork, and `framestep.svg` is the unused old vector.
+  `make_icon` still draws the old whale-tail icon and refuses to run unless `--restore-old-whale-tail` is passed. The window icon is embedded in the binary (`with_icon`).
 * Windows .exe icon + version info: `build.rs` compiles `assets/windows/framestep.rc` with `embed-resource` **only when the target is Windows**
   (uses MinGW `x86_64-w64-mingw32-windres`, already part of `framestep-win-build`'s toolchain). **Linux builds need no extra system packages for this.**
 * `assets/framestep.desktop` is a sample launcher: copy to `~/.local/share/applications/`, install the PNGs under
