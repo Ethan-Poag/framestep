@@ -85,10 +85,27 @@ fn handle_pointer(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState,
                         st.editor.drag = Some(DragOp::Move);
                     }
                 }
-                Tool::Text => {
-                    st.begin_inline_new(t, p);
-                    st.editor.tool = Tool::Select;
-                }
+                Tool::Text => match t {
+                    // video frame: Text stays the tool, so the next click places the next text; a click on an existing
+                    // text edits that text instead of stacking a new one on it
+                    EditTarget::VideoFrame(_) => {
+                        let hit_text = st.select_at(t, p, tol).filter(|&i| matches!(st.anns_of(t)[i].kind, Kind::Text { .. }));
+                        match hit_text {
+                            Some(i) => {
+                                let id = st.anns_of(t)[i].id;
+                                st.begin_inline_edit(t, id);
+                            }
+                            None => {
+                                st.begin_inline_new(t, p);
+                            }
+                        }
+                    }
+                    // screenshot: place one text, then back to Select (unchanged)
+                    EditTarget::Shot(_) => {
+                        st.begin_inline_new(t, p);
+                        st.editor.tool = Tool::Select;
+                    }
+                },
                 _ => {
                     // start drawing: the draft lives in the list so the composite shows it live
                     let kind = match tool {

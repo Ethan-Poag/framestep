@@ -22,6 +22,10 @@ pub struct Player {
     pub shown: Option<Arc<Frame>>,
     pub texture: Option<egui::TextureHandle>,
     texture_frame: Option<usize>,
+    /// The texture holds an exact (`Frame::accurate`) conversion.
+    texture_accurate: bool,
+    /// Frame for which an exact conversion was already asked.
+    refine_requested: Option<usize>,
     /// Sampling filter of the video texture (nearest when magnified past 100%).
     nearest: bool,
     audio: Option<AudioEngine>,
@@ -60,6 +64,8 @@ impl Player {
             shown: None,
             texture: None,
             texture_frame: None,
+            texture_accurate: false,
+            refine_requested: None,
             nearest: false,
             audio,
             audio_enabled: true,
@@ -202,7 +208,11 @@ impl Player {
                 Event::OpenFailed(e) => self.error = Some(e),
                 Event::Progress(p) => self.index_progress = p,
                 Event::Frame(f) => {
-                    self.shown = Some(f);
+                    // an exact frame answers a refine request; never let a late fast frame of the same number replace it
+                    let keep = matches!(&self.shown, Some(s) if s.index == f.index && s.accurate && !f.accurate);
+                    if !keep {
+                        self.shown = Some(f);
+                    }
                 }
                 Event::Error { frame, message } => {
                     self.error = Some(format!("Decode error at frame {frame}: {message}"));
@@ -237,15 +247,50 @@ impl Player {
         if self.shown.as_ref().map(|f| f.index) != Some(self.cur) {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(8));
         }
+        // At rest (paused, not scrubbing) the frame on screen is upgraded to the exact conversion; while playing the
+        // fast one is used. Screenshots are cut from the exact frame (`ensure_accurate`).
+        if !self.clock.playing && self.resume_after_scrub.is_none() {
+            if let Some(f) = &self.shown {
+                if f.index == self.cur && !f.accurate && self.refine_requested != Some(f.index) {
+                    self.refine_requested = Some(f.index);
+                    self.worker.refine(f.index);
+                }
+            }
+        } else {
+            self.refine_requested = None;
+        }
         if let Some(f) = self.shown.clone() {
-            if self.texture_frame != Some(f.index) {
+            if self.texture_frame != Some(f.index) || self.texture_accurate != f.accurate {
                 let img = egui::ColorImage::from_rgba_unmultiplied([f.width as usize, f.height as usize], &f.rgba);
                 match &mut self.texture {
                     Some(t) if t.resolution() == [f.width as usize, f.height as usize] => t.set(img, crate::shots::texture_options(self.nearest)),
                     _ => self.texture = Some(self.ctx.load_texture("video-frame", img, crate::shots::texture_options(self.nearest))),
                 }
                 self.texture_frame = Some(f.index);
+                self.texture_accurate = f.accurate;
             }
+        }
+    }
+
+    /// Make sure `shown` is the exact conversion of the current frame (used right before a screenshot is cut from it).
+    /// Normally it already is: the frame is upgraded as soon as the player rests. Otherwise this asks for it and waits
+    /// up to `timeout` for the answer. Returns whether the shown frame is exact.
+    pub fn ensure_accurate(&mut self, timeout: std::time::Duration) -> bool {
+        let t0 = std::time::Instant::now();
+        loop {
+            self.tick();
+            match &self.shown {
+                Some(f) if f.accurate && f.index == self.cur => return true,
+                Some(f) if f.index == self.cur && self.refine_requested != Some(f.index) => {
+                    self.refine_requested = Some(f.index);
+                    self.worker.refine(f.index);
+                }
+                _ => {}
+            }
+            if t0.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 

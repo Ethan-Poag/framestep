@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const KEY_SHOT_ID: &str = "FrameStep-Shot-ID";
 pub const KEY_ROLE: &str = "FrameStep-Role";
 pub const KEY_SOURCE_SHOT_ID: &str = "FrameStep-Source-Shot-ID";
+/// `1` when the frame-number stamp is part of the pixels (v0.3 clean PNG): nothing may draw the stamp again.
+pub const KEY_STAMP_BURNED: &str = "FrameStep-Stamp-Burned";
 pub const ROLE_VIRGIN: &str = "virgin";
 pub const ROLE_EXPORT: &str = "export";
 pub const ROLE_EXPORT_CLEAN: &str = "export-clean";

@@ -27,6 +27,9 @@ pub struct Frame {
     pub height: u32,
     /// Tightly packed RGBA, `width * height * 4` bytes.
     pub rgba: Vec<u8>,
+    /// Converted with the exact (slow) swscale settings (`accurate_flags`) instead of the fast playback ones.
+    /// Playback shows fast frames; a paused frame is upgraded, and screenshots are always cut from an accurate frame.
+    pub accurate: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +66,12 @@ impl FrameCache {
         self.order.push_back(n);
         Some(f)
     }
+    fn remove(&mut self, n: usize) {
+        if let Some(old) = self.map.remove(&n) {
+            self.bytes -= old.rgba.len();
+            self.order.retain(|&x| x != n);
+        }
+    }
     fn contains(&self, n: usize) -> bool {
         self.map.contains_key(&n)
     }
@@ -94,7 +103,14 @@ pub struct FrameDecoder {
     ictx: ffmpeg::format::context::Input,
     stream_index: usize,
     decoder: ffmpeg::decoder::Video,
-    scaler: Option<(scaling::Context, Pixel, u32, u32)>,
+    scaler: Option<(scaling::Context, ScalerKey)>,
+    /// A second scaler for exact conversions (see `frame_accurate`); the fast one stays warm for playback.
+    scaler_accurate: Option<(scaling::Context, ScalerKey)>,
+    /// Decoder output (YUV) of the last requested frame, kept so it can be re-converted exactly without decoding again.
+    last_raw: Option<(usize, ffmpeg::frame::Video)>,
+    /// Colour matrix / range the container (codec parameters) declares for the stream; used when a frame carries none.
+    stream_space: ffmpeg::util::color::Space,
+    stream_range: ffmpeg::util::color::Range,
     pub index: Arc<VideoIndex>,
     pub info: VideoInfo,
     cache: FrameCache,
@@ -155,6 +171,7 @@ impl FrameDecoder {
         });
         let decoder = ctx.decoder().video().map_err(err("open decoder"))?;
         let codec = decoder.id().name().to_string();
+        let (decoder_space, decoder_range) = (decoder.color_space(), decoder.color_range());
         let info = VideoInfo {
             width: decoder.width(),
             height: decoder.height(),
@@ -169,6 +186,10 @@ impl FrameDecoder {
             stream_index: si,
             decoder,
             scaler: None,
+            scaler_accurate: None,
+            last_raw: None,
+            stream_space: decoder_space,
+            stream_range: decoder_range,
             index,
             info,
             cache: FrameCache::new(),
@@ -289,8 +310,11 @@ impl FrameDecoder {
                         // Expected next is m+1 (decoder output is in presentation order).
                         self.cursor = Some(m + 1);
                         if m >= keep_from && m <= target {
-                            let f = self.convert(&raw, m)?;
+                            let f = self.convert(&raw, m, false)?;
                             self.cache.insert(Arc::new(f), target);
+                        }
+                        if m == target {
+                            self.last_raw = Some((m, raw.clone()));
                         }
                         if m == target {
                             return Ok(true);
@@ -340,60 +364,129 @@ impl FrameDecoder {
         }
     }
 
-    fn convert(&mut self, raw: &ffmpeg::frame::Video, index: usize) -> Result<Frame> {
+    fn convert(&mut self, raw: &ffmpeg::frame::Video, index: usize, accurate: bool) -> Result<Frame> {
         let (w, h) = (raw.width(), raw.height());
         let fmt = raw.format();
-        let need_new = !matches!(&self.scaler, Some((_, f, sw, sh)) if *f == fmt && *sw == w && *sh == h);
-        if need_new {
-            let mut ctx = scaling::Context::get(fmt, w, h, Pixel::RGBA, w, h, scaling::Flags::BICUBIC)
-                .map_err(err("scaler"))?;
-            set_colorspace(&mut ctx, raw);
-            self.scaler = Some((ctx, fmt, w, h));
+        let matrix = pick_matrix(raw.color_space(), self.stream_space, w, h);
+        let full_range = pick_full_range(raw.color_range(), self.stream_range, fmt);
+        let key = ScalerKey { fmt, w, h, matrix, full_range };
+        let slot = if accurate { &mut self.scaler_accurate } else { &mut self.scaler };
+        if !matches!(slot, Some((_, k)) if *k == key) {
+            let flags = if accurate { accurate_flags() } else { fast_flags() };
+            let mut ctx = scaling::Context::get(fmt, w, h, Pixel::RGBA, w, h, flags).map_err(err("scaler"))?;
+            set_colorspace(&mut ctx, fmt, matrix, full_range);
+            *slot = Some((ctx, key));
         }
-        let (ctx, ..) = self.scaler.as_mut().unwrap();
+        let (ctx, _) = slot.as_mut().unwrap();
         let mut out = ffmpeg::frame::Video::empty();
         ctx.run(raw, &mut out).map_err(err("convert"))?;
-        Ok(Frame {
-            index,
-            pts: self.index.table.pts[index],
-            width: w,
-            height: h,
-            rgba: pack_rgba(&out),
-        })
+        Ok(Frame { index, pts: self.index.table.pts[index], width: w, height: h, rgba: pack_rgba(&out), accurate })
+    }
+
+    /// Frame `n` converted with the exact settings (`accurate_flags`). Used for the paused frame and for screenshots;
+    /// the conversion starts from the decoder's own YUV output, so no decoding is repeated when `n` was just shown.
+    pub fn frame_accurate(&mut self, n: usize) -> Result<Arc<Frame>> {
+        if let Some(f) = self.cache.get(n) {
+            if f.accurate {
+                return Ok(f);
+            }
+        }
+        if !matches!(&self.last_raw, Some((i, _)) if *i == n) {
+            self.last_raw = None;
+            self.frame(n)?;
+            if !matches!(&self.last_raw, Some((i, _)) if *i == n) {
+                // served from the cache without a decode: drop it and decode again to get the YUV frame
+                self.cache.remove(n);
+                self.frame(n)?;
+            }
+        }
+        let (_, raw) = self.last_raw.take().ok_or_else(|| format!("frame {n} could not be decoded"))?;
+        let f = Arc::new(self.convert(&raw, n, true)?);
+        self.last_raw = Some((n, raw));
+        self.cache.insert(f.clone(), n);
+        Ok(f)
     }
 }
 
-/// Use BT.709 for HD-looking or tagged content, BT.601 (swscale default) otherwise.
-fn set_colorspace(ctx: &mut scaling::Context, raw: &ffmpeg::frame::Video) {
-    use ffmpeg::util::color::Space;
-    let is_rgb_like = matches!(raw.format(), Pixel::RGB24 | Pixel::BGR24 | Pixel::RGBA | Pixel::BGRA | Pixel::GBRP);
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ScalerKey {
+    fmt: Pixel,
+    w: u32,
+    h: u32,
+    matrix: Matrix,
+    full_range: bool,
+}
+
+/// swscale flags of the fast conversion used while playing (bit-for-bit what v0.1/v0.2 did for every frame).
+pub fn fast_flags() -> scaling::Flags {
+    scaling::Flags::BICUBIC
+}
+
+/// swscale flags of the exact YUV -> RGBA conversion (v0.3). The picture is converted at its own size, so no pixel is ever
+/// resampled; the flags only decide how the half-resolution chroma of 4:2:0 / 4:2:2 video is brought to full resolution
+/// and how exactly the matrix is rounded: `FULL_CHR_H_INT` / `FULL_CHR_H_INP` interpolate chroma properly (instead of
+/// repeating it), `ACCURATE_RND` rounds exactly, `LANCZOS` is the chroma filter. Same flags as the `ffmpeg` reference
+/// (`-sws_flags accurate_rnd+full_chroma_int+full_chroma_inp+lanczos`).
+pub fn accurate_flags() -> scaling::Flags {
+    scaling::Flags::LANCZOS | scaling::Flags::ACCURATE_RND | scaling::Flags::FULL_CHR_H_INT | scaling::Flags::FULL_CHR_H_INP
+}
+
+/// The YUV -> RGB matrix a frame is converted with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Matrix {
+    Bt601,
+    Bt709,
+    Smpte240m,
+    Fcc,
+    Bt2020,
+}
+
+/// Matrix choice: the frame's own tag wins, then the stream's (codec parameters), then the usual player rule for
+/// untagged video (HD = BT.709, SD = BT.601). A tag that is not a YUV matrix (RGB, unknown) counts as untagged.
+pub fn pick_matrix(frame: ffmpeg::util::color::Space, stream: ffmpeg::util::color::Space, w: u32, h: u32) -> Matrix {
+    use ffmpeg::util::color::Space as S;
+    for s in [frame, stream] {
+        match s {
+            S::BT709 => return Matrix::Bt709,
+            S::BT470BG | S::SMPTE170M => return Matrix::Bt601,
+            S::SMPTE240M => return Matrix::Smpte240m,
+            S::FCC => return Matrix::Fcc,
+            S::BT2020NCL | S::BT2020CL => return Matrix::Bt2020,
+            _ => {}
+        }
+    }
+    if h >= 720 || w >= 1280 { Matrix::Bt709 } else { Matrix::Bt601 }
+}
+
+/// Full (JPEG) range? Frame tag, then stream tag, then the pixel format (`yuvj*` is always full range).
+pub fn pick_full_range(frame: ffmpeg::util::color::Range, stream: ffmpeg::util::color::Range, fmt: Pixel) -> bool {
+    use ffmpeg::util::color::Range as R;
+    for r in [frame, stream] {
+        match r {
+            R::JPEG => return true,
+            R::MPEG => return false,
+            _ => {}
+        }
+    }
+    matches!(fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P)
+}
+
+fn set_colorspace(ctx: &mut scaling::Context, fmt: Pixel, matrix: Matrix, full_range: bool) {
+    let is_rgb_like = matches!(fmt, Pixel::RGB24 | Pixel::BGR24 | Pixel::RGBA | Pixel::BGRA | Pixel::GBRP);
     if is_rgb_like {
         return;
     }
-    let bt709 = match raw.color_space() {
-        Space::BT709 => true,
-        Space::Unspecified | Space::Reserved => raw.height() >= 720 || raw.width() >= 1280,
-        _ => false,
+    let cs = match matrix {
+        Matrix::Bt601 => ffmpeg::ffi::SWS_CS_ITU601,
+        Matrix::Bt709 => ffmpeg::ffi::SWS_CS_ITU709,
+        Matrix::Smpte240m => ffmpeg::ffi::SWS_CS_SMPTE240M,
+        Matrix::Fcc => ffmpeg::ffi::SWS_CS_FCC,
+        Matrix::Bt2020 => ffmpeg::ffi::SWS_CS_BT2020,
     };
-    let full_range = matches!(raw.color_range(), ffmpeg::util::color::Range::JPEG)
-        || matches!(raw.format(), Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P);
     unsafe {
-        let src = ffmpeg::ffi::sws_getCoefficients(if bt709 {
-            ffmpeg::ffi::SWS_CS_ITU709 as i32
-        } else {
-            ffmpeg::ffi::SWS_CS_DEFAULT as i32
-        });
+        let src = ffmpeg::ffi::sws_getCoefficients(cs as i32);
         let dst = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT as i32);
-        ffmpeg::ffi::sws_setColorspaceDetails(
-            ctx.as_mut_ptr(),
-            src,
-            full_range as i32,
-            dst,
-            1,
-            0,
-            1 << 16,
-            1 << 16,
-        );
+        ffmpeg::ffi::sws_setColorspaceDetails(ctx.as_mut_ptr(), src, full_range as i32, dst, 1, 0, 1 << 16, 1 << 16);
     }
 }
 

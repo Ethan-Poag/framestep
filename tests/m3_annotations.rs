@@ -45,7 +45,7 @@ const RED: [u8; 4] = [255, 40, 40, 255];
 fn app_with_shot(tag: &str) -> (FrameStepApp, PathBuf, usize) {
     let video = temp_copy("cfr30_gop12_bframes.mp4", tag);
     let mut app = open_app(&video, 60);
-    let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 320, h: 200 }, 0.0).unwrap();
+    let idx = app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 320, h: 200 }, 0.0).unwrap();
     (app, video, idx)
 }
 

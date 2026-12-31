@@ -58,6 +58,7 @@ fn captured_crop_is_byte_identical_to_the_decoded_frame_region() {
     let video = dir.join("clip.mp4");
     std::fs::copy(testvideo("ntsc2997_opengop.mp4"), &video).unwrap();
     let mut app = open_app(&video, 77);
+    assert!(app.st.player.as_mut().unwrap().ensure_accurate(std::time::Duration::from_secs(5)));
     let frame = app.st.player.as_ref().unwrap().shown.clone().unwrap();
     let (fw, fh) = (frame.width, frame.height);
     assert_eq!((fw, fh), (480, 270));
@@ -71,7 +72,7 @@ fn captured_crop_is_byte_identical_to_the_decoded_frame_region() {
         CropRect { x: 0, y: fh - 5, w: fw, h: 5 },      // touches bottom edge, full width
     ];
     for c in crops {
-        let idx = app.st.capture_crop(c, 0.0).unwrap();
+        let idx = app.st.capture_crop_v02_style(c, 0.0).unwrap();
         let id = app.st.shots[idx].meta.id.clone();
         let proj = app.st.project.clone().unwrap();
         // PNG on disk: 8-bit RGBA, no palette
@@ -93,10 +94,11 @@ fn png_export_without_annotations_is_byte_identical_and_same_size() {
     let video = dir.join("clip.mp4");
     std::fs::copy(testvideo("cfr30_gop12_bframes.mp4"), &video).unwrap();
     let mut app = open_app(&video, 61);
+    assert!(app.st.player.as_mut().unwrap().ensure_accurate(std::time::Duration::from_secs(5)));
     app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
     let frame = app.st.player.as_ref().unwrap().shown.clone().unwrap();
     let c = CropRect { x: 21, y: 17, w: 143, h: 87 };
-    let idx = app.st.capture_crop(c, 0.0).unwrap();
+    let idx = app.st.capture_crop_v02_style(c, 0.0).unwrap();
     // hide the stamp: nothing is drawn, the export must equal the pristine crop
     let b = app.st.shots[idx].meta.annotations[0].bounds(c.w.min(c.h) as f32);
     app.st.select_at(idx, [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], 3.0).unwrap();
@@ -182,6 +184,7 @@ fn texture_cache_switches_filter_when_crossing_100_percent() {
     let video = dir.join("clip.mp4");
     std::fs::copy(testvideo("cfr30_gop12_bframes.mp4"), &video).unwrap();
     let mut app = open_app(&video, 30);
+    assert!(app.st.player.as_mut().unwrap().ensure_accurate(std::time::Duration::from_secs(5)));
     let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 64, h: 48 }, 0.0).unwrap();
     let ctx = app.st.ctx.clone();
     let a = app.st.composite_tex(&ctx, idx, false).unwrap();
@@ -198,6 +201,7 @@ fn player_video_filter_follows_the_flag() {
     let video = dir.join("clip.mp4");
     std::fs::copy(testvideo("cfr30_gop12_bframes.mp4"), &video).unwrap();
     let mut app = open_app(&video, 5);
+    assert!(app.st.player.as_mut().unwrap().ensure_accurate(std::time::Duration::from_secs(5)));
     let p = app.st.player.as_mut().unwrap();
     assert!(!p.is_nearest());
     p.set_nearest(true);

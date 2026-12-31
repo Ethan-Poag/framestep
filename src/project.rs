@@ -82,7 +82,7 @@ impl Project {
     /// Write the pristine crop (once) and the metadata.
     pub fn save_new_shot(&self, shot: &Shot, pristine: &RgbaImage) -> io::Result<()> {
         std::fs::create_dir_all(self.shots_dir())?;
-        atomic_write(&self.shot_png(&shot.id), &virgin_png_bytes(pristine, &shot.uuid)?)?;
+        atomic_write(&self.shot_png(&shot.id), &virgin_png_bytes(pristine, &shot.uuid, shot.stamp_burned_in)?)?;
         self.save_shot_meta(shot)
     }
 
@@ -309,13 +309,17 @@ pub fn unique_project_dir(parent: &Path, stem: &str) -> PathBuf {
     (2..).map(|n| parent.join(format!("{stem} ({n})"))).find(|p| !p.exists()).unwrap()
 }
 
-/// PNG bytes of a virgin screenshot: lossless RGBA with the FrameStep ID chunks (when `uuid` is non-empty).
-pub fn virgin_png_bytes(img: &RgbaImage, uuid: &str) -> io::Result<Vec<u8>> {
+/// PNG bytes of a virgin screenshot: lossless RGBA with the FrameStep ID chunks (when `uuid` is non-empty) and, for a
+/// v0.3 clean PNG, the `FrameStep-Stamp-Burned=1` marker.
+pub fn virgin_png_bytes(img: &RgbaImage, uuid: &str, stamp_burned: bool) -> io::Result<Vec<u8>> {
     use crate::pngmeta::*;
     let mut meta: Vec<(String, String)> = vec![];
     if !uuid.is_empty() {
         meta.push((KEY_SHOT_ID.into(), uuid.to_string()));
         meta.push((KEY_ROLE.into(), ROLE_VIRGIN.into()));
+    }
+    if stamp_burned {
+        meta.push((KEY_STAMP_BURNED.into(), "1".into()));
     }
     crate::export::encode_png_with_meta(img, &meta).map_err(io::Error::other)
 }
@@ -428,7 +432,7 @@ impl Project {
         let dir = self.screenshots_dir();
         let mut id = base.to_string();
         let mut n = 2;
-        while manifest.shots.iter().any(|s| s.id == id) || dir.join(format!("{id}.png")).exists() {
+        while manifest.shots.iter().any(|s| s.id == id) || dir.join(format!("{id}.png")).exists() || dir.join(format!("{id} clean.png")).exists() {
             id = format!("{base}_{n}");
             n += 1;
         }
@@ -465,13 +469,15 @@ impl Project {
             shot.uuid = crate::pngmeta::new_uuid();
         }
         shot.pixel_hash = crate::pngmeta::pixel_hash(pristine);
-        let name = self.unique_screenshot_name(&if shot.id.is_empty() { "screenshot".to_string() } else { shot.id.clone() });
+        let base = if shot.id.is_empty() { "screenshot".to_string() } else { shot.id.clone() };
+        // v0.3 clean PNG (stamp burned in): `<id> clean.png`; a v0.2-style virgin keeps `<id>.png`
+        let name = self.unique_screenshot_name(&if shot.stamp_burned_in { format!("{base} clean") } else { base });
         if shot.id.is_empty() {
-            shot.id = name.trim_end_matches(".png").to_string();
+            shot.id = name.trim_end_matches(".png").trim_end_matches(" clean").to_string();
         }
         shot.last_filename = name.clone();
         let path = self.screenshots_dir().join(&name);
-        atomic_write(&path, &virgin_png_bytes(pristine, &shot.uuid)?)?;
+        atomic_write(&path, &virgin_png_bytes(pristine, &shot.uuid, shot.stamp_burned_in)?)?;
         self.upsert_manifest_shot(shot)?;
         Ok(path)
     }
@@ -515,20 +521,21 @@ impl Project {
 
         let mut claimed: std::collections::HashSet<usize> = Default::default();
         let mut found: Vec<(usize, PathBuf)> = vec![];
-        let mut externals: Vec<(PathBuf, Option<String>)> = vec![];
-        let mut unmatched: Vec<(PathBuf, Option<String>)> = vec![];
+        let mut externals: Vec<(PathBuf, Option<String>, bool)> = vec![];
+        let mut unmatched: Vec<(PathBuf, Option<String>, bool)> = vec![];
         for (path, texts) in &pngs {
             let uid = text_value(texts, KEY_SHOT_ID);
+            let burned = text_value(texts, KEY_STAMP_BURNED).as_deref() == Some("1");
             let hit = uid.as_ref().and_then(|u| manifest.shots.iter().position(|s| &s.uuid == u)).filter(|i| !claimed.contains(i));
             match hit {
                 Some(i) => {
                     claimed.insert(i);
                     found.push((i, path.clone()));
                 }
-                None => unmatched.push((path.clone(), uid)),
+                None => unmatched.push((path.clone(), uid, burned)),
             }
         }
-        for (path, uid) in unmatched {
+        for (path, uid, burned) in unmatched {
             let hash = pixel_hash_of_file(&path);
             let by_hash = hash.as_ref().and_then(|h| manifest.shots.iter().enumerate().position(|(i, s)| !claimed.contains(&i) && &s.pixel_hash == h));
             match by_hash {
@@ -536,7 +543,7 @@ impl Project {
                     claimed.insert(i);
                     found.push((i, path));
                 }
-                None => externals.push((path, uid)),
+                None => externals.push((path, uid, burned)),
             }
         }
         for (i, path) in &found {
@@ -547,7 +554,7 @@ impl Project {
             }
         }
         let mut result: Vec<(Shot, PathBuf)> = found.iter().map(|(i, p)| (manifest.shots[*i].clone(), p.clone())).collect();
-        for (path, uid) in externals {
+        for (path, uid, burned) in externals {
             let Ok(img) = image::open(&path) else { continue };
             let img = img.to_rgba8();
             let (w, h) = img.dimensions();
@@ -574,6 +581,7 @@ impl Project {
                 uuid,
                 pixel_hash: pixel_hash(&img),
                 last_filename: fname(&path),
+                stamp_burned_in: burned,
             };
             manifest.shots.push(shot.clone());
             result.push((shot, path));

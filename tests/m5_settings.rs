@@ -114,7 +114,7 @@ fn stamp_settings_drive_new_screenshots() {
     app.st.settings.stamp.margin = 4.0; // percent of the shorter side
     app.st.settings.stamp.color = [255, 255, 0, 255];
     app.st.settings.stamp.background = false;
-    let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
+    let idx = app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
     let st = app.st.shots[idx].meta.annotations[0].clone();
     match &st.kind {
         framestep::annotations::Kind::Text { pos, text, size, bg } => {
@@ -165,7 +165,7 @@ fn export_settings_folder_format_and_quality() {
     let video = video_in(&vdir, "ntsc2997_opengop.mp4");
     let mut app = app_at(&cfg, Some(&video), 100);
     app.st.settings.export.mode = framestep::settings::ExportMode::Native; // these tests check native-size exports
-    let idx = app.st.capture_crop(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
+    let idx = app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 400, h: 240 }, 0.0).unwrap();
     // default folder
     assert_eq!(app.st.export_dir().unwrap(), framestep::clean_canonical(&vdir).join(".framestep/exports"));
     // custom absolute folder + JPG quality via the hotkey action

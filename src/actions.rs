@@ -13,6 +13,10 @@ impl AppState {
     pub fn set_focus_mode(&mut self, m: FocusMode) {
         self.capture_prev_mode = None; // an explicit choice wins over restoring the old layout
         self.commit_inline_edit();
+        self.rename = None;
+        if m != FocusMode::TileGrid {
+            self.tile_sel.clear(); // opening a screenshot ends the multi-selection
+        }
         self.focus_mode = m;
         self.pane_focus = crate::app::PaneFocus::Video;
         self.auto_return.cancel();
@@ -123,8 +127,16 @@ impl AppState {
                 } else if self.settings_open {
                     self.settings_open = false;
                 } else {
-                    self.editor.selected = None;
-                    self.editor.tool = crate::editor::Tool::Select;
+                    if self.rename.is_some() {
+                        self.rename = None;
+                    } else if self.delete_req.is_some() {
+                        self.delete_req = None;
+                    } else if !self.tile_sel.is_empty() {
+                        self.tile_sel.clear();
+                    } else {
+                        self.editor.selected = None;
+                        self.editor.tool = crate::editor::Editor::default_tool_for(self.edit_target());
+                    }
                 }
             }
             Action::AddFlag => {
@@ -150,7 +162,13 @@ impl AppState {
                 }
             }
             Action::DeleteSelected => {
-                if let Some(t) = self.edit_target() {
+                if self.focus_mode == FocusMode::TileGrid {
+                    // tile view: Delete removes the selected screenshots (after a confirmation)
+                    let ids = self.tile_sel.ordered(&self.tile_order());
+                    if !ids.is_empty() {
+                        self.request_delete(ids);
+                    }
+                } else if let Some(t) = self.edit_target() {
                     self.delete_selected(t);
                 }
             }

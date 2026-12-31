@@ -292,7 +292,7 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
             ui.label("JPG quality");
             ui.add_enabled(e.jpeg, egui::Slider::new(&mut e.jpeg_quality, 40..=100)).on_hover_text("JPG is lossy: pixels change. Use PNG for scientific work.");
             ui.end_row();
-            ui.label("Annotated size");
+            ui.label("Export size");
             ui.vertical(|ui| {
                 for m in ExportMode::ALL {
                     ui.radio_value(&mut e.mode, m, m.label());
@@ -356,6 +356,8 @@ fn export(ui: &mut egui::Ui, st: &mut AppState) {
     }
     ui.add_space(6.0);
     ui.weak("A relative folder is relative to the video's folder. The format is the one used by the export buttons and hotkey.");
+    ui.add_space(4.0);
+    ui.weak("Native (the default) exports exactly the crop's own pixels: no canvas, no border. The two other choices put the crop on a canvas of the output size, and a border fills whatever the enlarged crop does not cover - pick them only when you want that.");
     ui.add_space(4.0);
     ui.weak("Image pixels are only ever replicated (nearest neighbour), never smoothed. Integer fit uses the largest whole-number factor that fits the crop inside the output size and centres it on a canvas of exactly that size; fill exactly scales by a non-integer factor, so some pixel blocks are one pixel wider than others. Annotations and the stamp are drawn as crisp vectors at the output resolution. Free ratio keeps the crop's own shape: the locked side comes out at exactly the number of pixels you set (integer fit pads only along that side). A crop larger than the target is exported at native size. The untouched native crop is always kept in the .framestep folder.");
 }

@@ -163,6 +163,11 @@ pub struct Shot {
     /// File name of the virgin PNG in `Screenshots/` the last time we saw it (follows Explorer renames).
     #[serde(default)]
     pub last_filename: String,
+    /// v0.3+: the frame-number stamp is part of the PNG's pixels (burned in at native resolution when the shot was taken;
+    /// the file also carries the `FrameStep-Stamp-Burned=1` text chunk). Then `annotations` holds no stamp object and
+    /// nothing draws the stamp a second time. `false` for v0.2 shots: their stamp is still a vector annotation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stamp_burned_in: bool,
 }
 
 impl Shot {
@@ -327,7 +332,7 @@ mod tests {
                 rgba[i..i + 4].copy_from_slice(&[x as u8, y as u8, 7, 255]);
             }
         }
-        let f = Frame { index: 0, pts: 0, width: w, height: h, rgba };
+        let f = Frame { index: 0, pts: 0, width: w, height: h, rgba, accurate: true };
         let img = crop_frame(&f, CropRect { x: 3, y: 2, w: 4, h: 3 });
         assert_eq!(img.dimensions(), (4, 3));
         for y in 0..3 {

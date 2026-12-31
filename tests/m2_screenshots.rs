@@ -116,33 +116,30 @@ fn capture_saves_stamped_native_crop_and_reloads() {
     assert_eq!(meta.id, "cfr30_gop12_bframes_3s_frame10");
     assert_eq!((meta.frame, meta.second, meta.frame_in_second), (100, 3, 10));
     assert_eq!(meta.crop, crop);
-    // stamp is an annotation object with the spec'd text
-    let stamp = &meta.annotations[0];
-    assert_eq!(stamp.role, framestep::annotations::Role::Stamp);
-    match &stamp.kind {
-        framestep::annotations::Kind::Text { text, .. } => assert_eq!(text, "cfr30_gop12_bframes  3s  frame10"),
-        other => panic!("stamp must be a text object, got {other:?}"),
-    }
-    // files on disk: pristine crop at native resolution, no stamp burned into it
+    // v0.3: the stamp is burned into the clean PNG, so the record has no stamp object
+    assert!(meta.stamp_burned_in && meta.annotations.is_empty());
     let proj = app.st.project.clone().unwrap();
     assert!(proj.shot_json(&meta.id).exists());
     let pristine = proj.load_shot_image(&meta.id).unwrap();
     assert_eq!(pristine.dimensions(), (200, 120));
-    let frame = app.st.player.as_ref().unwrap().shown.clone().unwrap();
-    assert_eq!(pristine, crop_frame(&frame, crop), "saved crop must equal the decoded frame region");
+    let exact = app.st.player.as_ref().unwrap().shown.clone().unwrap();
+    assert!(exact.accurate, "captures are cut from the exact conversion");
+    let native = crop_frame(&exact, crop);
+    // every pixel outside the stamp's box is the video's pixel, byte for byte
+    let text = "cfr30_gop12_bframes  3s  frame10".to_string();
+    let stamp = framestep::state_shots::default_stamp(1, text, 200, 120, &app.st.settings.stamp);
+    let bx = framestep::state_shots::stamp_box(&stamp, 200, 120);
+    assert_eq!(framestep::state_shots::diff_outside_box(&pristine, &native, bx), 0);
+    let inside = pristine.pixels().zip(native.pixels()).filter(|(a, b)| a != b).count();
+    assert!(inside > 100, "the stamp is in the pixels (changed {inside})");
 
     // second capture of the same frame gets a unique id
     let idx2 = app.st.capture_crop(CropRect { x: 0, y: 0, w: 50, h: 50 }, 1001.0).unwrap();
     assert_eq!(app.st.shots[idx2].meta.id, "cfr30_gop12_bframes_3s_frame10_2");
 
-    // flattened export has the stamp burned in (pixels differ from pristine inside the stamp box)
+    // nothing but the stamp is on it: the flattened picture is the clean PNG itself (the stamp is not drawn twice)
     let flat = app.st.flattened(idx).unwrap();
-    assert_eq!(flat.dimensions(), pristine.dimensions());
-    // (default stamp is size 3 = 3 % of the shorter side since v0.2.0, so fewer pixels than the old size 5.5)
-    let changed = flat.pixels().zip(pristine.pixels()).filter(|(a, b)| a != b).count();
-    assert!(changed > 300, "stamp should change many pixels, changed {changed}");
-    // outside the stamp's box (bottom-right corner) nothing changes
-    assert_eq!(flat.get_pixel(199, 119), pristine.get_pixel(199, 119));
+    assert_eq!(flat, pristine);
     let exported = app.st.export_shot(idx, false, &proj.exports_dir()).unwrap();
     assert!(exported.ends_with("cfr30_gop12_bframes_3s_frame10.png"));
     let back = image::open(&exported).unwrap().to_rgba8();

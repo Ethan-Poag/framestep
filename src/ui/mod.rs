@@ -8,6 +8,7 @@ pub mod flags_panel;
 pub mod fullscreen;
 pub mod focus;
 pub mod settings_window;
+pub mod shot_dialogs;
 pub mod shot_view;
 pub mod tiles;
 pub mod tile_layout;

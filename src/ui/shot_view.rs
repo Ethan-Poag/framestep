@@ -73,21 +73,6 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     if view.is_zoomed() {
         ui.painter_at(pane).text(pane.right_top() + Vec2::new(-8.0, 8.0), egui::Align2::RIGHT_TOP, format!("{:.1}x", scale), egui::FontId::monospace(12.0), Color32::from_white_alpha(190));
     }
-
-    if st.confirm_delete == Some(idx) {
-        egui::Window::new("Delete screenshot?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ui.ctx(), |ui| {
-            ui.label(format!("Delete {} (its PNG and annotations) from the project?", st.shots[idx].meta.id));
-            ui.horizontal(|ui| {
-                if ui.button("Delete").clicked() {
-                    st.delete_shot(idx);
-                    st.confirm_delete = None;
-                }
-                if ui.button("Cancel").clicked() {
-                    st.confirm_delete = None;
-                }
-            });
-        });
-    }
 }
 
 fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
@@ -104,7 +89,17 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
         st.select_shot(idx + 1);
         st.auto_return.cancel();
     }
-    ui.label(egui::RichText::new(&st.shots[idx].meta.id).strong());
+    let name = st.display_name(idx);
+    let name_resp = ui.add(egui::Label::new(egui::RichText::new(&name).strong()).sense(Sense::click())).on_hover_text("Double-click to rename");
+    if name_resp.double_clicked() {
+        st.begin_rename(idx);
+    }
+    if ui.add_enabled(st.can_rename(), egui::Button::new("Rename").small()).on_hover_text("Rename this screenshot's file (annotations stay linked)").on_disabled_hover_text("Renaming needs a project folder").clicked() {
+        st.begin_rename(idx);
+    }
+    if matches!(&st.rename, Some(r) if r.shot_id == st.shots[idx].meta.id) && st.focus_mode == FocusMode::ScreenshotOnly {
+        super::shot_dialogs::rename_editor(ui.ctx(), st, name_resp.rect.left_bottom() + Vec2::new(0.0, 6.0), 320.0);
+    }
     ui.separator();
     if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
         st.undo(idx);
@@ -125,8 +120,9 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
             }
         }
     }
-    if ui.button("Delete").on_hover_text("Delete this screenshot and its project files").clicked() {
-        st.confirm_delete = Some(idx);
+    if ui.button("Delete").on_hover_text("Move this screenshot and its exports to the Recycle Bin / Trash").clicked() {
+        let id = st.shots[idx].meta.id.clone();
+        st.request_delete(vec![id]);
     }
     if let Some(rem) = st.auto_return.remaining(st.now) {
         ui.separator();

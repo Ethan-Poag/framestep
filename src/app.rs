@@ -104,7 +104,14 @@ pub struct AppState {
     pub video_rect: Option<egui::Rect>,
     pub tex_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
     pub tile_cache: std::collections::HashMap<(String, u64, bool), (egui::TextureHandle, u64)>,
-    pub confirm_delete: Option<usize>,
+    // ---- v0.3: tile multi-selection, rename, delete ----
+    pub tile_sel: crate::tile_select::TileSelection,
+    pub rename: Option<crate::state_ops::RenameState>,
+    pub delete_req: Option<crate::state_ops::DeleteRequest>,
+    /// A message the user must acknowledge (e.g. files that could not be moved to the Recycle Bin).
+    pub notice: Option<(String, String)>,
+    /// Moves one file to the Recycle Bin / Trash (replaceable in tests).
+    pub trasher: fn(&std::path::Path) -> Result<(), String>,
     /// Last annotation overlay texture (vectors rendered at screen resolution) and the parameters it was rendered for.
     pub overlay_cache: Option<(OverlayKey, egui::TextureHandle)>,
     pub editor: crate::editor::Editor,
@@ -314,7 +321,10 @@ impl FrameStepApp {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("framestep-test-config-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Self::new_with_settings_dir(ctx, arg, start_frame, dir)
+        let mut app = Self::new_with_settings_dir(ctx, arg, start_frame, dir);
+        // tests must not fill the real Recycle Bin / Trash
+        app.st.trasher = crate::shot_ops::delete_permanently;
+        app
     }
 
     /// Opens the video directly (no project folder is created for a loose video; a video inside a v0.2 project
@@ -366,7 +376,11 @@ impl FrameStepApp {
             video_rect: None,
             tex_cache: Default::default(),
             tile_cache: Default::default(),
-            confirm_delete: None,
+            tile_sel: Default::default(),
+            rename: None,
+            delete_req: None,
+            notice: None,
+            trasher: crate::shot_ops::trash_file,
             overlay_cache: None,
             editor: Default::default(),
             flags: Default::default(),
@@ -451,6 +465,11 @@ impl FrameStepApp {
                     }
                     continue;
                 }
+            }
+            // Ctrl+A in the tile view selects every screenshot (this function is skipped while a text field has focus)
+            if key == egui::Key::A && pressed && !repeat && m.command && !m.shift && !m.alt && self.st.focus_mode == FocusMode::TileGrid {
+                self.st.select_all_tiles();
+                continue;
             }
             if key == egui::Key::Enter && pressed && !repeat && !m.any() {
                 // Enter on a selected text annotation edits it in place (the key must not also reach the new TextEdit)
@@ -670,6 +689,7 @@ impl FrameStepApp {
         crate::ui::update_dialog::show(&ctx, &mut self.st);
         crate::ui::about::show(&ctx, &mut self.st);
         crate::ui::project_dialogs::show(&ctx, &mut self.st);
+        crate::ui::shot_dialogs::show(&ctx, &mut self.st);
         crate::ui::project_dialogs::drop_overlay(&ctx);
     }
 }

@@ -53,6 +53,7 @@ fn new_shot(id: &str, video: &str, img: &RgbaImage) -> Shot {
         uuid: String::new(),
         pixel_hash: String::new(),
         last_filename: String::new(),
+        stamp_burned_in: false,
     }
 }
 
@@ -540,7 +541,7 @@ fn export_uses_the_current_name_of_a_renamed_virgin() {
 #[test]
 fn clean_copy_when_cropped_and_or_scaled() {
     for (cropped, mode, expect_clean) in [
-        (true, ExportMode::Native, true),
+        (true, ExportMode::Native, false), // the clean PNG in Screenshots/ already is the cropped, unannotated picture
         (false, ExportMode::IntegerFit, true),
         (true, ExportMode::FillExactly, true),
         (false, ExportMode::Native, false),

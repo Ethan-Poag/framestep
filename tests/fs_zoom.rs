@@ -120,6 +120,14 @@ fn fullscreen_needs_a_video() {
     assert!(!app.st.fullscreen);
 }
 
+/// Box the burned-in stamp of the shot `id` may touch (recomputed from the stamp text of that frame).
+fn stamp_box_of(app: &FrameStepApp, id: &str, crop: CropRect) -> [u32; 4] {
+    let e = app.st.shots.iter().find(|s| s.meta.id == id).unwrap();
+    let text = framestep::shots::stamp_text(&app.st.settings.stamp.template, &e.meta.video, e.meta.second, e.meta.frame_in_second);
+    let ann = framestep::state_shots::default_stamp(1, text, crop.w, crop.h, &app.st.settings.stamp);
+    framestep::state_shots::stamp_box(&ann, crop.w, crop.h)
+}
+
 /// Region of an RGBA frame, extracted independently of `crop_frame`.
 fn region(rgba: &[u8], fw: u32, c: CropRect) -> Vec<u8> {
     let mut v = vec![];
@@ -133,6 +141,8 @@ fn region(rgba: &[u8], fw: u32, c: CropRect) -> Vec<u8> {
 #[test]
 fn capture_through_a_zoomed_and_panned_view_is_byte_identical_to_the_native_region() {
     let (mut app, dir) = open_app("zoomcap", 77);
+    // captures are cut from the exact conversion of the frame (v0.3): compare against that one
+    assert!(app.st.player.as_mut().unwrap().ensure_accurate(std::time::Duration::from_secs(5)));
     let frame = app.st.player.as_ref().unwrap().shown.clone().unwrap();
     let (fw, fh) = (frame.width, frame.height);
     for (pane, zoom_at, factor, pan) in [
@@ -155,7 +165,18 @@ fn capture_through_a_zoomed_and_panned_view_is_byte_identical_to_the_native_regi
         let proj = app.st.project.clone().unwrap();
         let img = proj.load_shot_image(&id).unwrap();
         assert_eq!(img.dimensions(), (crop.w, crop.h), "no scaling, whatever the zoom");
-        assert_eq!(img.as_raw().as_slice(), region(&frame.rgba, fw, crop).as_slice(), "bytes differ for view {v:?}");
+        // v0.3: the stamp is burned into the PNG; every pixel outside its box is the video's pixel, byte for byte
+        let native = region(&frame.rgba, fw, crop);
+        let sb = stamp_box_of(&app, &id, crop);
+        for y in 0..crop.h {
+            for x in 0..crop.w {
+                let i = ((y * crop.w + x) * 4) as usize;
+                if x >= sb[0] && x < sb[2] && y >= sb[1] && y < sb[3] {
+                    continue;
+                }
+                assert_eq!(&img.as_raw()[i..i + 4], &native[i..i + 4], "pixel ({x},{y}) differs for view {v:?}");
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

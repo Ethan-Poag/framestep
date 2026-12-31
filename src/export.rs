@@ -267,14 +267,81 @@ pub fn is_cropped(shot: &crate::shots::Shot) -> bool {
     c.x != 0 || c.y != 0 || c.w < shot.frame_size[0] || c.h < shot.frame_size[1]
 }
 
-/// Cropped and/or scaled: then a matching un-annotated "(clean)" file is written too.
+/// An annotated export that is scaled or put on a canvas gets a matching "(clean)" file (same size, no annotations). At
+/// native size the clean PNG in `Screenshots/` already is that file, so none is written.
 pub fn needs_clean_copy(shot: &crate::shots::Shot, plan: &ExportPlan, base: &image::RgbaImage) -> bool {
-    is_cropped(shot) || plan.mode != ExportMode::Native || plan.out_w != base.width() || plan.out_h != base.height()
+    has_notes(shot) && (plan.mode != ExportMode::Native || plan.out_w != base.width() || plan.out_h != base.height())
 }
 
-/// Smallest `N >= 1` such that neither `<stem> with notes N.<ext>` nor `<stem> with notes N (clean).<ext>` exists in `dir`.
+/// Which label a default export name carries. `Clean`: nothing but the automatic frame-number stamp is on the picture.
+/// `WithNotes`: the researcher added or changed something (see `has_notes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportLabel {
+    Clean,
+    WithNotes,
+}
+
+impl ExportLabel {
+    pub fn word(self) -> &'static str {
+        match self {
+            ExportLabel::Clean => "clean",
+            ExportLabel::WithNotes => "with notes",
+        }
+    }
+}
+
+/// Does the screenshot carry notes? Yes if any visible annotation exists. A v0.2 shot (stamp not burned in) also counts
+/// as annotated when its stamp object was hidden; moving, recolouring or editing the stamp does not count. A v0.3 clean
+/// PNG has no stamp object (the stamp is in its pixels), so there only the researcher's own annotations count.
+pub fn has_notes(shot: &crate::shots::Shot) -> bool {
+    use crate::annotations::Role;
+    shot.annotations.iter().any(|a| match a.role {
+        Role::Normal => a.visible,
+        Role::Stamp => !a.visible,
+    })
+}
+
+pub fn export_label(shot: &crate::shots::Shot) -> ExportLabel {
+    if has_notes(shot) { ExportLabel::WithNotes } else { ExportLabel::Clean }
+}
+
+/// The name an export is built on: the virgin's file stem without the trailing ` clean` that the v0.3 clean PNG
+/// carries (`clip_5m32s_frame25 clean` -> `clip_5m32s_frame25`), so `<base> clean.png` and `<base> with notes N.png` pair up.
+/// A v0.2 virgin (`stamp_burned_in == false`) is used as it is.
+pub fn base_of_stem(virgin_stem: &str, stamp_burned_in: bool) -> String {
+    if stamp_burned_in {
+        let n = virgin_stem.len();
+        if n > 6 && virgin_stem.is_char_boundary(n - 6) && virgin_stem[n - 6..].eq_ignore_ascii_case(" clean") {
+            return virgin_stem[..n - 6].to_string();
+        }
+    }
+    virgin_stem.to_string()
+}
+
+/// File names of export number `n`: (main, companion). `<base> clean N.<ext>` or `<base> with notes N.<ext>`; the companion
+/// `<base> with notes N (clean).<ext>` (the same size/canvas without the notes) exists for annotated exports only.
+pub fn export_names(base: &str, label: ExportLabel, n: u32, ext: &str) -> (String, Option<String>) {
+    let main = format!("{base} {} {n}.{ext}", label.word());
+    let companion = (label == ExportLabel::WithNotes).then(|| format!("{base} with notes {n} (clean).{ext}"));
+    (main, companion)
+}
+
+/// Smallest `N >= 1` such that none of `<base> clean N`, `<base> with notes N` and `<base> with notes N (clean)`
+/// (`.ext`) exists in `dir`: numbers never collide between the two labels.
+pub fn next_export_number(dir: &std::path::Path, base: &str, ext: &str) -> u32 {
+    (1u32..)
+        .find(|&n| {
+            [ExportLabel::Clean, ExportLabel::WithNotes].iter().all(|&l| {
+                let (a, b) = export_names(base, l, n, ext);
+                !dir.join(a).exists() && b.map(|b| !dir.join(b).exists()).unwrap_or(true)
+            })
+        })
+        .unwrap()
+}
+
+/// Kept for compatibility: same as `next_export_number`.
 pub fn next_notes_number(dir: &std::path::Path, stem: &str, ext: &str) -> u32 {
-    (1u32..).find(|n| !dir.join(format!("{stem} with notes {n}.{ext}")).exists() && !dir.join(format!("{stem} with notes {n} (clean).{ext}")).exists()).unwrap()
+    next_export_number(dir, stem, ext)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -283,9 +350,10 @@ pub struct ExportedFiles {
     pub clean: Option<std::path::PathBuf>,
 }
 
-/// Export one screenshot beside its virgin: `<virgin stem> with notes N.<ext>` plus, when the shot is cropped and/or
-/// scaled, `<virgin stem> with notes N (clean).<ext>` rendered with the same crop, size, border and pixel replication but
-/// no annotations. Never overwrites a file and never touches the virgin.
+/// Export one screenshot beside its virgin: `<base> clean N.<ext>` (nothing but the stamp) or `<base> with notes N.<ext>`
+/// (see `has_notes` and `base_of_stem`) plus, for an annotated export that is scaled or on a canvas, the companion
+/// `<base> with notes N (clean).<ext>` rendered with the same size, border and pixel replication but no annotations.
+/// Never overwrites a file and never touches the virgin.
 pub fn export_beside_virgin(base: &image::RgbaImage, shot: &crate::shots::Shot, opts: &ExportOptions, dir: &std::path::Path, virgin_stem: &str) -> Result<ExportedFiles, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let ext = if opts.jpeg { "jpg" } else { "png" };
@@ -304,9 +372,11 @@ pub fn export_beside_virgin(base: &image::RgbaImage, shot: &crate::shots::Shot, 
     } else {
         None
     };
-    let n = next_notes_number(dir, virgin_stem, ext);
-    let annotated = dir.join(format!("{virgin_stem} with notes {n}.{ext}"));
-    let clean_path = clean_bytes.as_ref().map(|_| dir.join(format!("{virgin_stem} with notes {n} (clean).{ext}")));
+    let base_name = base_of_stem(virgin_stem, shot.stamp_burned_in);
+    let n = next_export_number(dir, &base_name, ext);
+    let (main_name, companion_name) = export_names(&base_name, export_label(shot), n, ext);
+    let annotated = dir.join(main_name);
+    let clean_path = clean_bytes.as_ref().and(companion_name).map(|c| dir.join(c));
     let write_new = |path: &std::path::Path, bytes: &[u8]| -> Result<(), String> {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;

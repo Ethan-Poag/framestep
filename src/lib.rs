@@ -18,13 +18,16 @@ pub mod pngmeta;
 pub mod project;
 pub mod render;
 pub mod settings;
+pub mod shot_ops;
 pub mod shots;
 pub mod state_flags;
+pub mod state_ops;
 pub mod state_open;
 pub mod state_update;
 pub mod state_view;
 pub mod update;
 pub mod state_shots;
+pub mod tile_select;
 pub mod ui;
 pub mod view;
 

@@ -139,7 +139,7 @@ fn whole_project_round_trip_flags_screenshots_annotations() {
     assert_eq!(app2.st.shots.len(), 1);
     assert_eq!(app2.st.shots[0].meta, shot);
     assert_eq!(*app2.st.ensure_image(0).unwrap(), *pristine);
-    assert_eq!(app2.st.shots[0].meta.annotations.len(), 3); // stamp + ellipse + text
+    assert_eq!(app2.st.shots[0].meta.annotations.len(), 2); // ellipse + text (the stamp is burned into the PNG)
     // reopening and changing nothing must not alter the files
     let before = std::fs::read(app2.st.project.as_ref().unwrap().shot_json(&shot.id)).unwrap();
     drop(app2);

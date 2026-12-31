@@ -188,6 +188,7 @@ fn free_ratio_metadata_and_file_names_record_mode_scale_and_factor() {
 #[test]
 fn free_ratio_export_through_the_app_uses_the_settings() {
     let (mut app, dir) = open_app("freeapp", 40);
+    app.st.settings.export.mode = ExportMode::IntegerFit;
     app.st.settings.export.ratio = RatioMode::Free;
     app.st.settings.export.free_lock = LockAxis::Height;
     app.st.settings.export.free_px = 1080;

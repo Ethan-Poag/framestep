@@ -70,7 +70,7 @@ const BORDER: Rgba = [24, 24, 24, 255];
 #[test]
 fn default_export_settings() {
     let s = Settings::default();
-    assert_eq!(s.export.mode, ExportMode::IntegerFit);
+    assert_eq!(s.export.mode, ExportMode::Native, "v0.3: exact crop pixels, no canvas, no border by default");
     assert_eq!(s.export.preset, OutputPreset::Hd1080);
     assert_eq!(s.export.output_size(), (1920, 1080));
     assert_eq!(s.export.border, BORDER);
@@ -151,7 +151,7 @@ fn native_mode_is_identical_to_the_old_native_render() {
 fn annotated_export_matches_replication_outside_the_annotations_and_stamp() {
     let (mut app, dir) = open_app("annot", 100);
     app.st.settings.export.mode = ExportMode::IntegerFit;
-    let idx = app.st.capture_crop(CropRect { x: 101, y: 37, w: 83, h: 51 }, 0.0).unwrap();
+    let idx = app.st.capture_crop_v02_style(CropRect { x: 101, y: 37, w: 83, h: 51 }, 0.0).unwrap();
     app.st.editor.color = [255, 0, 0, 255];
     app.st.editor.width = 6.0;
     app.st.add_annotation(idx, Kind::Rect { a: [30.0, 20.0], b: [70.0, 45.0] });
@@ -230,6 +230,7 @@ fn annotated_export_matches_replication_outside_the_annotations_and_stamp() {
 #[test]
 fn crop_larger_than_output_exports_native_with_a_note() {
     let (mut app, dir) = open_app("large", 60);
+    app.st.settings.export.mode = ExportMode::IntegerFit;
     app.st.settings.export.preset = OutputPreset::Custom;
     app.st.settings.export.custom_w = 100;
     app.st.settings.export.custom_h = 60;

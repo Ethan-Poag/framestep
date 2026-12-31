@@ -19,6 +19,21 @@ pub const SIZE_MIN: f32 = 1.0;
 pub const SIZE_MAX: f32 = 20.0;
 pub const DEFAULT_STROKE_SIZE: f32 = 4.0;
 pub const DEFAULT_TEXT_SIZE: f32 = 3.0;
+/// Default colour of new text and shapes (since v0.3.0): neon green #39FF14. It reads on deep and mid blue water and on dark
+/// and mid grey skin (contrast 6.4 / 2.9 / 6.1 / 1.9 against #1B4F72, #2E86C1, #4A4F55, #9AA0A6) and its hue is the one
+/// furthest from the blue of the water. The old default was red `[255, 40, 40]`.
+pub const DEFAULT_COLOR: Rgba = [0x39, 0xFF, 0x14, 255];
+/// Quick colour swatches of the tools panel (first = the default).
+pub const SWATCHES: [(&str, Rgba); 8] = [
+    ("Green", DEFAULT_COLOR),
+    ("White", [255, 255, 255, 255]),
+    ("Black", [0, 0, 0, 255]),
+    ("Yellow", [255, 235, 0, 255]),
+    ("Red", [255, 40, 40, 255]),
+    ("Orange", [255, 140, 0, 255]),
+    ("Cyan", [0, 220, 255, 255]),
+    ("Magenta", [255, 0, 200, 255]),
+];
 /// Version of the annotation/shot JSON format that uses fractions.
 pub const FORMAT_VERSION: u32 = 2;
 

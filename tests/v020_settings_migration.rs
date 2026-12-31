@@ -21,8 +21,8 @@ fn bak(dir: &PathBuf) -> PathBuf {
 }
 
 #[test]
-fn version_is_3() {
-    assert_eq!(SETTINGS_VERSION, 3);
+fn version_is_4() {
+    assert_eq!(SETTINGS_VERSION, 4);
 }
 
 #[test]
@@ -31,9 +31,9 @@ fn v2_untouched_defaults_migrate() {
     let old = v(2, 6.0, 0.0);
     write(&dir, &old);
     let s = Settings::load_from(&dir);
-    assert_eq!((s.annotation.text_size, s.stamp.font_size, s.version), (3.0, 0.0, 3));
+    assert_eq!((s.annotation.text_size, s.stamp.font_size, s.version), (3.0, 0.0, 4));
     let d = disk(&dir);
-    assert_eq!(d["version"], 3);
+    assert_eq!(d["version"], 4);
     assert_eq!(d["annotation"]["text_size"], 3.0);
     assert_eq!(d["stamp"]["font_size"], 0.0);
     assert_eq!(std::fs::read_to_string(bak(&dir)).unwrap(), old);
@@ -46,8 +46,8 @@ fn v2_deliberate_values_are_kept() {
         let dir = tmp("custom");
         write(&dir, &v(2, text, stamp));
         let s = Settings::load_from(&dir);
-        assert_eq!((s.annotation.text_size, s.stamp.font_size, s.version), (text, stamp, 3));
-        assert_eq!(disk(&dir)["version"], 3);
+        assert_eq!((s.annotation.text_size, s.stamp.font_size, s.version), (text, stamp, 4));
+        assert_eq!(disk(&dir)["version"], 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -62,14 +62,14 @@ fn v2_text_default_with_changed_stamp() {
 }
 
 #[test]
-fn v3_file_is_not_touched() {
+fn v3_file_keeps_its_text_size_and_is_only_stepped_to_v4() {
     let dir = tmp("v3");
-    write(&dir, &v(3, 6.0, 0.0));
-    let before = std::fs::read(Settings::path_in(&dir)).unwrap();
+    let old = v(3, 6.0, 0.0);
+    write(&dir, &old);
     let s = Settings::load_from(&dir);
-    assert_eq!(s.annotation.text_size, 6.0);
-    assert_eq!(std::fs::read(Settings::path_in(&dir)).unwrap(), before, "bytes unchanged");
-    assert!(!bak(&dir).exists());
+    assert_eq!((s.annotation.text_size, s.version), (6.0, 4));
+    assert!(!bak(&dir).exists(), "no v2 backup for a v3 file");
+    assert_eq!(std::fs::read_to_string(dir.join("settings.json.v3.bak")).unwrap(), old);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -103,24 +103,24 @@ fn missing_version_is_treated_as_current_and_not_migrated() {
     let raw = r#"{"annotation":{"text_size":6.0}}"#;
     write(&dir, raw);
     let s = Settings::load_from(&dir);
-    assert_eq!((s.version, s.annotation.text_size), (3, 6.0));
+    assert_eq!((s.version, s.annotation.text_size), (4, 6.0));
     assert_eq!(std::fs::read_to_string(Settings::path_in(&dir)).unwrap(), raw);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn v1_pixel_file_ends_at_v3_and_follows_the_same_rule() {
+fn v1_pixel_file_ends_at_v4_and_follows_the_same_rule() {
     let dir = tmp("v1");
     write(&dir, r#"{"version":1,"annotation":{"text_size":60.0},"stamp":{"font_size":0.0}}"#);
     let s = Settings::load_from(&dir);
-    assert_eq!((s.version, s.annotation.text_size, s.stamp.font_size), (3, 20.0, 0.0));
-    assert_eq!(disk(&dir)["version"], 3);
+    assert_eq!((s.version, s.annotation.text_size, s.stamp.font_size), (4, 20.0, 0.0));
+    assert_eq!(disk(&dir)["version"], 4);
     assert!(dir.join("settings.json.v1.bak").exists());
     // Converted value that happens to be exactly 6.0 follows the v2 -> v3 rule (-> 3.0).
     let mut m = Settings::default();
     m.version = 1;
     m.annotation.text_size = 6.0;
     m.migrate_v2_to_v3();
-    assert_eq!((m.annotation.text_size, m.version), (3.0, 3));
+    assert_eq!((m.annotation.text_size, m.version), (3.0, 4));
     let _ = std::fs::remove_dir_all(&dir);
 }

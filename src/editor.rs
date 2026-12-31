@@ -84,6 +84,47 @@ pub struct Editor {
     pub inline_rect: Option<egui::Rect>,
     /// Last observed video-frame target (selection is dropped when it changes). `None` = not observed yet.
     pub last_video_frame: Option<Option<usize>>,
+    /// The tool that was active before a paused video frame took over (Text is the default there); put back when the
+    /// video frame is left, so screenshot annotation behaves exactly as before.
+    pub saved_shot_tool: Option<Tool>,
+    /// The user picked a tool while the video was still playing: keep it when the paused frame becomes the target.
+    pub keep_tool_on_enter: bool,
+}
+
+impl Editor {
+    /// Tool policy for video-frame annotation (see docs/V03_FEATURES.md): Text is the default tool on a paused frame and
+    /// after finishing something with Esc; a tool picked explicitly stays while the same frame is annotated; the tool
+    /// goes back to Text when another frame becomes the target or when the frame is left and entered again. Leaving
+    /// the video frame restores the tool the screenshot editor had. `prev`/`cur` = video frame that was / is the target.
+    pub fn on_video_target_change(&mut self, prev: Option<usize>, cur: Option<usize>) {
+        match (prev, cur) {
+            (a, b) if a == b => {}
+            (None, Some(_)) => {
+                if self.keep_tool_on_enter {
+                    self.keep_tool_on_enter = false;
+                    self.saved_shot_tool = Some(Tool::Select);
+                } else {
+                    self.saved_shot_tool = Some(self.tool);
+                    self.tool = Tool::Text;
+                }
+            }
+            (Some(_), Some(_)) => {
+                self.keep_tool_on_enter = false;
+                self.tool = Tool::Text;
+            }
+            (Some(_), None) => {
+                if let Some(t) = self.saved_shot_tool.take() {
+                    self.tool = t;
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Tool after Esc: Text on a video frame, Select on a screenshot.
+    pub fn default_tool_for(target: Option<EditTarget>) -> Tool {
+        if matches!(target, Some(EditTarget::VideoFrame(_))) { Tool::Text } else { Tool::Select }
+    }
 }
 
 /// Name used in the design note.
@@ -93,7 +134,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             tool: Tool::Select,
-            color: [255, 40, 40, 255],
+            color: crate::annotations::DEFAULT_COLOR,
             width: 4.0,
             text_size: 28.0,
             selected: None,
@@ -112,6 +153,8 @@ impl Default for Editor {
             inline_orig: String::new(),
             inline_rect: None,
             last_video_frame: None,
+            saved_shot_tool: None,
+            keep_tool_on_enter: false,
         }
     }
 }
@@ -167,6 +210,9 @@ impl AppState {
         self.auto_return.cancel();
         if matches!(self.tool_target(), Some(EditTarget::VideoFrame(_))) {
             if let Some(p) = self.player.as_mut() {
+                if p.is_playing() {
+                    self.editor.keep_tool_on_enter = true; // the pick survives the pause
+                }
                 p.pause();
             }
         }
@@ -556,14 +602,13 @@ impl AppState {
             Some(EditTarget::VideoFrame(f)) => Some(f),
             _ => None,
         };
-        match self.editor.last_video_frame {
-            Some(prev) if prev != frame => {
-                self.editor.selected = None;
-                self.editor.drag = None;
-                self.editor.drag_snapshotted = false;
-            }
-            _ => {}
+        let prev = self.editor.last_video_frame.flatten();
+        if matches!(self.editor.last_video_frame, Some(p) if p != frame) {
+            self.editor.selected = None;
+            self.editor.drag = None;
+            self.editor.drag_snapshotted = false;
         }
+        self.editor.on_video_target_change(prev, frame);
         self.editor.last_video_frame = Some(frame);
     }
 }

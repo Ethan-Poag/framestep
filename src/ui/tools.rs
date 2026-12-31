@@ -43,6 +43,9 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
                 st.editor.color = c.to_srgba_unmultiplied();
             }
         });
+        if let Some(c) = swatch_row(ui, st.editor.color) {
+            st.editor.color = c;
+        }
         ui.add(egui::Slider::new(&mut st.editor.width, SIZE_MIN..=SIZE_MAX).text("Stroke")).on_hover_text("Relative to the screenshot size: looks the same on small and large crops");
         ui.add(egui::Slider::new(&mut st.editor.text_size, SIZE_MIN..=SIZE_MAX).text("Text size"));
     });
@@ -60,6 +63,29 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
 
     selected_section(ui, st, t);
     objects_section(ui, st, t);
+}
+
+/// A row of quick colour swatches; the one equal to `current` is outlined. Returns the clicked colour.
+fn swatch_row(ui: &mut egui::Ui, current: crate::annotations::Rgba) -> Option<crate::annotations::Rgba> {
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for (name, rgba) in crate::annotations::SWATCHES {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            let fill = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+            ui.painter().rect_filled(r, 3.0, fill);
+            if rgba == current {
+                // two-tone outline: visible on both the dark and the light theme
+                ui.painter().rect_stroke(r.expand(2.0), 4.0, egui::Stroke::new(2.0, ui.visuals().strong_text_color()), egui::StrokeKind::Outside);
+            } else {
+                ui.painter().rect_stroke(r, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(110)), egui::StrokeKind::Inside);
+            }
+            if resp.on_hover_text(name).clicked() {
+                picked = Some(rgba);
+            }
+        }
+    });
+    picked
 }
 
 fn objects_section(ui: &mut egui::Ui, st: &mut AppState, t: EditTarget) {
@@ -95,6 +121,9 @@ fn selected_section(ui: &mut egui::Ui, st: &mut AppState, t: EditTarget) {
             st.set_selected(t, "color", |a| a.color = rgba);
         }
     });
+    if let Some(rgba) = swatch_row(ui, a.color) {
+        st.set_selected(t, "color", |a| a.color = rgba);
+    }
     if !matches!(a.kind, Kind::Text { .. }) {
         let mut w = stroke_size(a.width);
         if ui.add(egui::Slider::new(&mut w, SIZE_MIN..=SIZE_MAX).text("Stroke")).changed() {

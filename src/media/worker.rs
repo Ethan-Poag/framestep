@@ -11,6 +11,8 @@ use std::thread::JoinHandle;
 
 enum Cmd {
     Request(usize),
+    /// Convert this frame with the exact swscale settings (see `Frame::accurate`).
+    Refine(usize),
     Shutdown,
 }
 
@@ -54,18 +56,21 @@ impl VideoWorker {
                 let _ = ev_tx.send(Event::Opened { info: dec.info.clone(), index: dec.index.clone() });
                 wake();
                 while let Ok(cmd) = cmd_rx.recv() {
-                    let mut want = match cmd {
-                        Cmd::Request(n) => n,
+                    let (mut want, mut refine) = match cmd {
+                        Cmd::Request(n) => (n, false),
+                        Cmd::Refine(n) => (n, true),
                         Cmd::Shutdown => return,
                     };
                     // Coalesce: skip to the newest queued request.
                     while let Ok(c) = cmd_rx.try_recv() {
                         match c {
-                            Cmd::Request(n) => want = n,
+                            Cmd::Request(n) => (want, refine) = (n, false),
+                            Cmd::Refine(n) => (want, refine) = (n, true),
                             Cmd::Shutdown => return,
                         }
                     }
-                    let ev = match dec.frame(want) {
+                    let res = if refine { dec.frame_accurate(want) } else { dec.frame(want) };
+                    let ev = match res {
                         Ok(f) => Event::Frame(f),
                         Err(message) => Event::Error { frame: want, message },
                     };
@@ -79,6 +84,11 @@ impl VideoWorker {
 
     pub fn request(&self, frame: usize) {
         let _ = self.tx.send(Cmd::Request(frame));
+    }
+
+    /// Ask for frame `frame` converted exactly (the answer is an ordinary `Event::Frame` with `accurate == true`).
+    pub fn refine(&self, frame: usize) {
+        let _ = self.tx.send(Cmd::Refine(frame));
     }
 }
 

@@ -98,16 +98,17 @@ pub enum AfterCapture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ExportMode {
     /// Native resolution, exactly the crop's pixels (annotations drawn at native resolution).
-    Native,
-    /// Largest whole-number replication factor at which the crop fits the output size; centred on a W x H canvas.
     #[default]
+    Native,
+    /// Largest whole-number replication factor at which the crop fits the output size; centred on a W x H canvas
+    /// (a border fills what the enlarged crop does not cover - only used when the user picks it).
     IntegerFit,
     /// Non-integer nearest-neighbour scale so the crop fills the output size (uneven pixel blocks).
     FillExactly,
 }
 
 impl ExportMode {
-    pub const ALL: [ExportMode; 3] = [ExportMode::IntegerFit, ExportMode::FillExactly, ExportMode::Native];
+    pub const ALL: [ExportMode; 3] = [ExportMode::Native, ExportMode::IntegerFit, ExportMode::FillExactly];
     pub fn label(self) -> &'static str {
         match self {
             ExportMode::Native => "Native (1x, exact crop pixels)",
@@ -160,7 +161,7 @@ pub struct ExportSettings {
 
 impl Default for ExportSettings {
     fn default() -> Self {
-        Self { jpeg: false, jpeg_quality: 92, folder: None, mode: ExportMode::IntegerFit, ratio: RatioMode::Fixed, free_lock: LockAxis::Height, free_px: 1080, preset: OutputPreset::Hd1080, custom_w: 1920, custom_h: 1080, border: [24, 24, 24, 255] }
+        Self { jpeg: false, jpeg_quality: 92, folder: None, mode: ExportMode::Native, ratio: RatioMode::Fixed, free_lock: LockAxis::Height, free_px: 1080, preset: OutputPreset::Hd1080, custom_w: 1920, custom_h: 1080, border: [24, 24, 24, 255] }
     }
 }
 
@@ -188,7 +189,7 @@ pub struct AnnotationDefaults {
 
 impl Default for AnnotationDefaults {
     fn default() -> Self {
-        Self { color: [255, 40, 40, 255], width: crate::annotations::DEFAULT_STROKE_SIZE, text_size: crate::annotations::DEFAULT_TEXT_SIZE }
+        Self { color: crate::annotations::DEFAULT_COLOR, width: crate::annotations::DEFAULT_STROKE_SIZE, text_size: crate::annotations::DEFAULT_TEXT_SIZE }
     }
 }
 
@@ -251,11 +252,15 @@ impl Default for Settings {
     }
 }
 
-/// Settings format version. 3 = v0.2.0 size-3 text defaults (one-time migration of the old
+/// Settings format version. 4 = v0.3.0 green default annotation colour (one-time migration of the old default colour);
+/// 3 = v0.2.0 size-3 text defaults (one-time migration of the old
 /// default text size 6.0 -> 3.0); 2 = relative sizes (see docs/RELATIVE_SIZES.md); 1 stored pixels.
 /// A file without a `version` field deserializes as the current version (struct-level
 /// `#[serde(default)]`) and is therefore never migrated; v0.1.x always wrote `version`.
-pub const SETTINGS_VERSION: u32 = 3;
+pub const SETTINGS_VERSION: u32 = 4;
+
+/// The annotation colour of settings versions <= 3 (red). v0.3 replaces it with green only if the file still has it.
+pub const V3_DEFAULT_COLOR: crate::annotations::Rgba = [255, 40, 40, 255];
 
 /// Default `annotation.text_size` of settings format version 2 (v0.1.x).
 pub const V2_DEFAULT_TEXT_SIZE: f32 = 6.0;
@@ -295,17 +300,27 @@ impl Settings {
         match serde_json::from_slice::<Settings>(&bytes) {
             Ok(mut s) => {
                 if s.version < SETTINGS_VERSION {
+                    let from = s.version;
                     if s.version < 2 {
                         let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
                         let _ = std::fs::copy(&path, path.with_extension("json.v1.bak"));
                         s.migrate_v1(&raw);
-                    } else {
+                    } else if from == 2 {
                         let bak = path.with_extension("json.v2.bak");
                         if !bak.exists() {
                             let _ = std::fs::copy(&path, bak);
                         }
                     }
-                    s.migrate_v2_to_v3();
+                    if from < 3 {
+                        s.migrate_v2_to_v3();
+                    }
+                    if from == 3 {
+                        let bak = path.with_extension("json.v3.bak");
+                        if !bak.exists() {
+                            let _ = std::fs::copy(&path, bak);
+                        }
+                    }
+                    s.migrate_v3_to_v4();
                     let _ = s.save_to(dir);
                 }
                 s.sanitize();
@@ -361,6 +376,23 @@ impl Settings {
     pub fn migrate_v2_to_v3(&mut self) {
         if (self.annotation.text_size - V2_DEFAULT_TEXT_SIZE).abs() < 1e-4 {
             self.annotation.text_size = crate::annotations::DEFAULT_TEXT_SIZE;
+        }
+        self.version = SETTINGS_VERSION;
+    }
+
+    /// v3 -> v4 (v0.3.0), two one-time changes that only touch values the user never changed:
+    /// * the annotation colour becomes the new green default if it still is the old default red `[255, 40, 40]`
+    ///   (any other colour was a deliberate choice and stays);
+    /// * the export settings become `Native` (exact crop pixels, no canvas, no border) if ALL of them still are the
+    ///   old defaults (integer fit onto a fixed 1920 x 1080 canvas, dark border); a user who touched any of them keeps
+    ///   their choices. Why: see docs/V03_FEATURES.md, "intermittent black borders".
+    pub fn migrate_v3_to_v4(&mut self) {
+        if self.annotation.color == V3_DEFAULT_COLOR {
+            self.annotation.color = crate::annotations::DEFAULT_COLOR;
+        }
+        let old = ExportSettings { mode: ExportMode::IntegerFit, ..ExportSettings::default() };
+        if self.export == old {
+            self.export.mode = ExportMode::Native;
         }
         self.version = SETTINGS_VERSION;
     }

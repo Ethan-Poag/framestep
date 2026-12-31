@@ -345,12 +345,11 @@ fn project_screenshots_capture_rescan_and_export_beside_the_virgin() {
     let texts = framestep::pngmeta::read_png_text(&shot.png_path);
     assert_eq!(framestep::pngmeta::text_value(&texts, framestep::pngmeta::KEY_SHOT_ID).as_deref(), Some(shot.meta.uuid.as_str()));
     assert_eq!(framestep::pngmeta::text_value(&texts, framestep::pngmeta::KEY_ROLE).as_deref(), Some("virgin"));
-    assert_eq!(shot.meta.annotations.len(), 1, "blank except the stamp");
-    assert_eq!(shot.meta.annotations[0].role, Role::Stamp);
-    match &shot.meta.annotations[0].kind {
-        Kind::Text { size, .. } => assert!((framestep::annotations::text_size_units(*size) - 3.0).abs() < 0.3, "stamp is size ~3, got {size}"),
-        k => panic!("{k:?}"),
-    }
+    // v0.3: the stamp is burned into the clean PNG (named "<id> clean.png"), so the record has no annotations
+    assert!(shot.meta.annotations.is_empty(), "blank: the stamp is in the pixels");
+    assert!(shot.meta.stamp_burned_in);
+    assert_eq!(framestep::pngmeta::text_value(&texts, framestep::pngmeta::KEY_STAMP_BURNED).as_deref(), Some("1"));
+    assert!(shot.png_path.file_name().unwrap().to_string_lossy().ends_with(" clean.png"), "{:?}", shot.png_path);
     let uuid = shot.meta.uuid.clone();
     assert!(r.proj().join("Screenshots/annotations.json").is_file());
     assert!(!r.dir.join(".framestep").exists(), "no legacy folder for a project");
@@ -367,11 +366,11 @@ fn project_screenshots_capture_rescan_and_export_beside_the_virgin() {
     assert_eq!(r.app.st.shots[0].png_path, renamed);
     assert!(r.app.st.ensure_image(0).is_some(), "renamed PNG loads cleanly");
 
-    // export goes beside the virgin and follows the new name
+    // export goes beside the virgin and follows the new name (untouched stamp only -> "clean N", since v0.3)
     let dir = r.app.st.export_dir().unwrap();
     assert_eq!(dir, r.proj().join("Screenshots"));
     let out = r.app.st.export_shot(0, false, &dir).unwrap();
-    assert_eq!(out.file_name().unwrap().to_string_lossy(), "my best shot with notes 1.png");
+    assert_eq!(out.file_name().unwrap().to_string_lossy(), "my best shot clean 1.png");
     assert_eq!(r.app.st.shots.len(), 2, "exports are not picked up as screenshots by the rescan");
 
     // deleted PNG disappears, an externally added one shows up
@@ -500,7 +499,7 @@ fn drawing_with_the_mouse_on_a_paused_video_creates_a_frame_annotation() {
     // capture still takes the untouched pixels
     r.app.st.settings.after_capture = AfterCapture::Stay;
     r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 320, h: 180 }, 1.0).unwrap();
-    assert_eq!(r.app.st.shots.last().unwrap().meta.annotations.len(), 1, "stamp only");
+    assert_eq!(r.app.st.shots.last().unwrap().meta.annotations.len(), 0, "stamp is burned in, nothing else");
 }
 
 // ------------------------------------------------------------------------- 4. inline text editing
@@ -552,7 +551,7 @@ fn inline_edit_commit_discard_and_undo() {
 fn inline_edit_works_on_the_screenshot_stamp_and_sidebar_text_stays_in_sync() {
     let mut r = Rig::project("stamp", 5);
     r.app.st.settings.after_capture = AfterCapture::Stay;
-    r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 200, h: 120 }, 1.0).unwrap();
+    r.app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 200, h: 120 }, 1.0).unwrap();
     r.app.st.focus_mode = FocusMode::ScreenshotOnly;
     let t = r.app.st.edit_target().unwrap();
     assert_eq!(t, EditTarget::Shot(0));
@@ -626,7 +625,7 @@ fn text_tool_places_empty_text_and_clicking_elsewhere_commits_and_discards_it() 
     r.click(p);
     let id = r.app.st.editor.inline_edit.expect("editor opened right away");
     assert!(r.app.st.editor.inline_edit_is_new);
-    assert_eq!(r.app.st.editor.tool, Tool::Select);
+    assert_eq!(r.app.st.editor.tool, Tool::Text, "v0.3: on a video frame Text stays the tool, so the next click places the next text");
     assert!(matches!(&r.app.st.anns_of(EditTarget::VideoFrame(11))[0].kind, Kind::Text { text, .. } if text.is_empty()));
     for _ in 0..3 {
         r.frame(vec![]);
@@ -656,8 +655,8 @@ fn leaving_the_frame_commits_the_inline_edit_and_drops_the_selection() {
 fn screenshots_folder_is_rescanned_periodically_but_not_while_editing() {
     let mut r = Rig::project("periodic", 5);
     r.app.st.settings.after_capture = AfterCapture::Stay;
-    r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 80, h: 50 }, 1.0).unwrap();
-    r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 90, h: 50 }, 2.0).unwrap();
+    r.app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 80, h: 50 }, 1.0).unwrap();
+    r.app.st.capture_crop_v02_style(CropRect { x: 0, y: 0, w: 90, h: 50 }, 2.0).unwrap();
     r.app.st.select_shot(1);
     let uuid = r.app.st.shots[1].meta.uuid.clone();
     let p = r.app.st.shots[0].png_path.clone();
