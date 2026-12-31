@@ -260,7 +260,7 @@ impl AppState {
         } else {
             let mut body = String::new();
             if !leftovers.is_empty() {
-                body += &format!("These export files could not be removed and are still in Screenshots:\n");
+                body += "These export files could not be removed and are still in Screenshots:\n";
                 for f in &leftovers {
                     body += &format!("  - {f}\n");
                 }

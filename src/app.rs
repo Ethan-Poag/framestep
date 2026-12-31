@@ -307,6 +307,7 @@ pub struct FrameStepApp {
     pub st: AppState,
     last_layout_check: f64,
     fs_applied: bool,
+    popup_open_prev: bool,
 }
 
 impl FrameStepApp {
@@ -431,7 +432,7 @@ impl FrameStepApp {
                 p.goto_on_open = start_frame;
             }
         }
-        Self { dock, st, last_layout_check: 0.0, fs_applied: false }
+        Self { dock, st, last_layout_check: 0.0, fs_applied: false, popup_open_prev: false }
     }
 
     /// Dispatch key presses through the rebindable hotkey map.
@@ -468,6 +469,10 @@ impl FrameStepApp {
                     }
                     continue;
                 }
+            }
+            // Esc that closes an open menu (right-click menus) belongs to the menu, not to "cancel / deselect"
+            if key == egui::Key::Escape && (self.popup_open_prev || egui::Popup::is_any_open(ctx)) {
+                continue;
             }
             // Ctrl+A in the tile view selects every screenshot (this function is skipped while a text field has focus)
             if key == egui::Key::A && pressed && !repeat && m.command && !m.shift && !m.alt && self.st.focus_mode == FocusMode::TileGrid {
@@ -543,6 +548,12 @@ impl eframe::App for FrameStepApp {
 impl FrameStepApp {
     /// One UI pass (what `eframe::App::ui` does; separate so tests can drive it with synthetic input).
     pub fn run_ui(&mut self, ui: &mut egui::Ui) {
+        self.run_ui_inner(ui);
+        // egui closes a menu on Esc before our hotkeys run: remember whether one was open at the end of the last pass
+        self.popup_open_prev = egui::Popup::is_any_open(ui.ctx());
+    }
+
+    fn run_ui_inner(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Background work
         self.st.browser.poll(&ctx);

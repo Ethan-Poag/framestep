@@ -9,6 +9,7 @@ Step file lines (# comments allowed):
   sleep S              wait S seconds
   move X Y             move pointer
   click X Y [button]   click (button 1 default, 3 = right)
+  modclick X Y B MOD.. click with modifiers held, e.g. `modclick 440 180 1 ctrl`
   dclick X Y           double click
   path X1 Y1 X2 Y2 ... press at the first point, move through the others, release
   scroll X Y N         mouse wheel at X,Y: N notches (positive = up/zoom in)
@@ -99,6 +100,15 @@ def main():
             elif op == "click":
                 move(p[1], p[2]); b = int(p[3]) if len(p) > 3 else 1
                 button(b, True); button(b, False); time.sleep(0.15)
+            elif op == "modclick":   # modclick X Y BUTTON MOD...  (click with ctrl / shift / alt held)
+                mods = p[4:]
+                names = {"shift": "Shift_L", "ctrl": "Control_L", "alt": "Alt_L"}
+                move(p[1], p[2])
+                for m in mods: xtst.XTestFakeKeyEvent(dpy, keycode(names[m]), 1, 0)
+                flush(); time.sleep(0.05)
+                button(int(p[3]), True); button(int(p[3]), False)
+                for m in reversed(mods): xtst.XTestFakeKeyEvent(dpy, keycode(names[m]), 0, 0)
+                flush(); time.sleep(0.15)
             elif op == "dclick":
                 move(p[1], p[2])
                 for _ in range(2): button(1, True); button(1, False)

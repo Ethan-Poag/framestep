@@ -17,9 +17,9 @@ pub fn paint_shot(ui: &mut egui::Ui, st: &mut AppState, idx: usize, tex: &egui::
 }
 
 /// The screenshot's name in a header: a label (double-click renames) or, while renaming, the inline editing row.
-fn name_field(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
+fn name_field(ui: &mut egui::Ui, st: &mut AppState, idx: usize, field_w: f32) {
     if matches!(&st.rename, Some(r) if r.shot_id == st.shots[idx].meta.id) {
-        super::shot_dialogs::rename_row(ui, st, 260.0);
+        super::shot_dialogs::rename_row(ui, st, field_w);
         return;
     }
     let name = st.display_name(idx);
@@ -43,7 +43,7 @@ pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     let strip = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 28.0));
     {
         let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(strip.shrink2(Vec2::new(6.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        name_field(&mut sui, st, idx);
+        name_field(&mut sui, st, idx, 130.0);
     }
     let rect = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y + 28.0), rect.max);
     let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
@@ -112,7 +112,7 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
         st.select_shot(idx + 1);
         st.auto_return.cancel();
     }
-    name_field(ui, st, idx);
+    name_field(ui, st, idx, 260.0);
     ui.separator();
     if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
         st.undo(idx);

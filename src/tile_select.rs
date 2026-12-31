@@ -167,7 +167,7 @@ mod tests {
         t.clear();
         assert!(t.is_empty());
         t.select_all(&o);
-        t.retain_existing(&o[..2].to_vec());
+        t.retain_existing(&o[..2]);
         assert_eq!(t.len(), 2);
         t.rename_id("s0", "new name");
         assert!(t.contains("new name") && !t.contains("s0"));

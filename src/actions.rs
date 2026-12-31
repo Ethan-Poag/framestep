@@ -204,12 +204,16 @@ impl AppState {
             }
             Action::PrevShot | Action::NextShot => {}
             Action::RenameShot => {
-                // tile view: the one selected tile; otherwise the screenshot that is open
+                // tile view: the one selected tile (several selected = ambiguous); otherwise the screenshot that is open
                 let ids = self.tile_sel.ordered(&self.tile_order());
-                let idx = if self.focus_mode == FocusMode::TileGrid && ids.len() == 1 { self.shot_index(&ids[0]) } else { self.selected.filter(|&i| i < self.shots.len()) };
-                match idx {
-                    Some(i) => self.begin_rename(i),
-                    None => self.toast("No screenshot to rename"),
+                if self.focus_mode == FocusMode::TileGrid && ids.len() > 1 {
+                    self.toast("Select a single screenshot to rename it");
+                } else {
+                    let idx = if self.focus_mode == FocusMode::TileGrid && ids.len() == 1 { self.shot_index(&ids[0]) } else { self.selected.filter(|&i| i < self.shots.len()) };
+                    match idx {
+                        Some(i) => self.begin_rename(i),
+                        None => self.toast("No screenshot to rename"),
+                    }
                 }
             }
             Action::CopyAnnotationsFromPrev => {

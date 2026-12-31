@@ -233,8 +233,7 @@ fn settings_dir(tag: &str, json: &str) -> PathBuf {
 }
 
 fn v3_json(color: [u8; 4], mode: &str, border: [u8; 4]) -> String {
-    let mut s = Settings::default();
-    s.version = 3;
+    let mut s = Settings { version: 3, ..Settings::default() };
     s.annotation.color = color;
     s.export.border = border;
     let mut v = serde_json::to_value(&s).unwrap();
@@ -586,7 +585,15 @@ fn f2_double_click_and_menu_start_a_rename_and_esc_cancels() {
     let id = r.app.st.shots[i].meta.id.clone();
     r.app.st.tile_sel.right_click(&id);
     r.app.st.run_action(Action::RenameShot);
-    assert!(r.app.st.rename.is_some());
+    assert!(r.app.st.rename.as_ref().map(|x| x.shot_id == id).unwrap_or(false));
+    // several selected tiles: F2 does not guess
+    r.app.st.rename = None;
+    r.app.st.capture_crop(CropRect { x: 0, y: 0, w: 90, h: 60 }, 0.0).unwrap();
+    r.app.st.rename = None;
+    r.app.st.set_focus_mode(FocusMode::TileGrid);
+    r.app.st.select_all_tiles();
+    r.app.st.run_action(Action::RenameShot);
+    assert!(r.app.st.rename.is_none());
 }
 
 // ============================================================================ 3 + 8. tile selection, delete, batch export
@@ -756,7 +763,7 @@ fn the_clean_png_has_the_stamp_burned_in_and_is_named_clean_with_both_markers() 
     assert_eq!(text_value(&t2, "FrameStep-Role").as_deref(), Some("export"));
     assert_eq!(text_value(&t2, "FrameStep-Source-Shot-ID").as_deref(), Some(r.app.st.shots[i].meta.uuid.as_str()));
     // sorts right after the clean file in Explorer
-    let mut listing = vec!["clip_3s_frame10 clean.png".to_string(), "clip_3s_frame10 with notes 1.png".to_string(), "clip_3s_frame10 clean 1.png".to_string()];
+    let mut listing = ["clip_3s_frame10 clean.png".to_string(), "clip_3s_frame10 with notes 1.png".to_string(), "clip_3s_frame10 clean 1.png".to_string()];
     listing.sort();
     assert_eq!(listing[0], "clip_3s_frame10 clean 1.png");
     assert_eq!(listing[2], "clip_3s_frame10 with notes 1.png");
@@ -943,4 +950,30 @@ fn clean_names_pair_with_notes_names_and_never_collide() {
     assert_eq!(next_export_number(&d, "a", ExportLabel::WithNotes, "png"), 1, "each label counts on its own");
     std::fs::write(d.join("a with notes 1 (clean).png"), b"x").unwrap();
     assert_eq!(next_export_number(&d, "a", ExportLabel::WithNotes, "png"), 1 + 2, "1 (clean companion) and 2 are taken");
+}
+
+#[test]
+fn right_click_on_an_unselected_tile_opens_its_menu_and_keeps_it_open() {
+    let mut r = three_shots("tilemenu");
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert!(r.app.st.tile_sel.is_empty());
+    // first tile: the grid starts below the focus window's tab bar; find it by scanning for a position that selects it
+    let mut hit = None;
+    'outer: for y in (150..400).step_by(20) {
+        for x in (320..700).step_by(40) {
+            r.app.st.tile_sel.clear();
+            r.button(pos2(x as f32, y as f32), PointerButton::Secondary);
+            if !r.app.st.tile_sel.is_empty() {
+                hit = Some(pos2(x as f32, y as f32));
+                break 'outer;
+            }
+        }
+    }
+    hit.expect("a tile was hit");
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    assert_eq!(r.app.st.tile_sel.len(), 1);
+    assert!(egui::Popup::is_any_open(&r.ctx), "the tile's context menu stays open");
 }

@@ -85,15 +85,14 @@ impl AppState {
             Some(p) => [p[0] - (x0 + x1) / 2.0, p[1] - (y0 + y1) / 2.0],
             None => [short * 0.03, short * 0.03],
         };
-        let mut id = next_id(self.anns_of(t));
-        for mut a in clip {
+        let first = next_id(self.anns_of(t));
+        for (id, mut a) in (first..).zip(clip) {
             a.id = id;
             a.role = Role::Normal;
             a.visible = true;
             a.translate(d);
             self.anns_mut(t).push(a);
             self.editor.selected = Some(id);
-            id += 1;
         }
         self.touch(t);
         self.annotation_clipboard.len()
@@ -124,13 +123,12 @@ impl AppState {
         self.commit_inline_edit();
         let copies: Vec<Annotation> = self.frame_annotations.get(&src).cloned().unwrap_or_default();
         self.edit_snapshot(t);
-        let mut id = next_id(self.anns_of(t));
+        let first = next_id(self.anns_of(t));
         let n = copies.len();
-        for mut a in copies {
+        for (id, mut a) in (first..).zip(copies) {
             a.id = id;
             a.role = Role::Normal;
             self.anns_mut(t).push(a);
-            id += 1;
         }
         self.editor.selected = None;
         self.touch(t);

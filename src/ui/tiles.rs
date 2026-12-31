@@ -11,12 +11,13 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
         super::focus::centered_text(ui, rect, "No screenshots yet", "Press S while a video is open, then drag a rectangle over the frame");
         return;
     }
+    // selection bar: "3 selected", batch export, delete, clear. It sits at the BOTTOM so that selecting never moves the
+    // tiles (a right-click that creates the selection must not shift the tile under the pointer and close its menu).
     let mut rect = rect;
-    // selection bar: "3 selected", batch export, clear
     if !st.tile_sel.is_empty() {
-        let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), BAR_H));
+        let bar = Rect::from_min_size(egui::pos2(rect.min.x, rect.max.y - BAR_H), Vec2::new(rect.width(), BAR_H));
+        rect.max.y -= BAR_H;
         selection_bar(ui, bar, st);
-        rect.min.y += BAR_H;
     }
     let tile_w = 240.0f32;
     let gap = 10.0;
@@ -37,7 +38,10 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
                 ui.spacing_mut().item_spacing.x = gap;
                 for i in row_start..(row_start + cols).min(n) {
                     let id = st.shots[i].meta.id.clone();
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h + 20.0), Sense::click());
+                    // explicit, global ids: the tile's response (and the context menu keyed by it) must not change when the selection
+                    // bar appears and shifts the automatic widget ids
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h + 20.0), Sense::hover());
+                    let resp = ui.interact(r, egui::Id::NULL.with(("fs-tile", &id)), Sense::click());
                     let img_rect = Rect::from_min_size(r.min, Vec2::new(tile_w, tile_h));
                     let in_sel = st.tile_sel.contains(&id);
                     let current = st.selected == Some(i) && st.tile_sel.is_empty();
@@ -57,7 +61,8 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
                         ui.painter().rect_stroke(img_rect, 3.0, egui::Stroke::new(3.0, SEL_STROKE), egui::StrokeKind::Outside);
                         let badge = Rect::from_min_size(img_rect.min + Vec2::new(6.0, 6.0), Vec2::splat(18.0));
                         ui.painter().rect_filled(badge, 9.0, SEL_STROKE);
-                        ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, "✓", egui::FontId::proportional(13.0), Color32::from_rgb(10, 20, 40));
+                        let c = badge.center();
+                        ui.painter().add(egui::Shape::line(vec![c + Vec2::new(-4.5, 0.5), c + Vec2::new(-1.5, 3.5), c + Vec2::new(4.5, -3.5)], egui::Stroke::new(2.0, Color32::from_rgb(10, 20, 40))));
                     } else {
                         let stroke = if resp.hovered() || current { egui::Stroke::new(2.0, Color32::from_rgb(255, 200, 60)) } else { egui::Stroke::new(1.0, Color32::from_gray(60)) };
                         ui.painter().rect_stroke(img_rect, 3.0, stroke, egui::StrokeKind::Outside);
@@ -69,7 +74,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
                     if !renaming {
                         ui.painter().with_clip_rect(label_rect).text(egui::pos2(r.left(), r.bottom() - 2.0), egui::Align2::LEFT_BOTTOM, &name, egui::FontId::proportional(11.0), if in_sel { Color32::WHITE } else { Color32::from_gray(170) });
                     }
-                    let label = ui.interact(label_rect, ui.make_persistent_id(("tile-label", &id)), Sense::click());
+                    let label = ui.interact(label_rect, egui::Id::NULL.with(("fs-tile-label", &id)), Sense::click());
                     let label = label.on_hover_text("Double-click to rename");
                     let mut clicked = resp.clone().on_hover_text("Click to open - Ctrl+click selects - Shift+click selects a range - right-click for more").clicked();
                     if label.double_clicked() {

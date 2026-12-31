@@ -484,8 +484,8 @@ fn set_colorspace(ctx: &mut scaling::Context, fmt: Pixel, matrix: Matrix, full_r
         Matrix::Bt2020 => ffmpeg::ffi::SWS_CS_BT2020,
     };
     unsafe {
-        let src = ffmpeg::ffi::sws_getCoefficients(cs as i32);
-        let dst = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT as i32);
+        let src = ffmpeg::ffi::sws_getCoefficients(cs);
+        let dst = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT);
         ffmpeg::ffi::sws_setColorspaceDetails(ctx.as_mut_ptr(), src, full_range as i32, dst, 1, 0, 1 << 16, 1 << 16);
     }
 }
