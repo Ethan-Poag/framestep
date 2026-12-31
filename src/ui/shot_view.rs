@@ -16,6 +16,22 @@ pub fn paint_shot(ui: &mut egui::Ui, st: &mut AppState, idx: usize, tex: &egui::
     }
 }
 
+/// The screenshot's name in a header: a label (double-click renames) or, while renaming, the inline editing row.
+fn name_field(ui: &mut egui::Ui, st: &mut AppState, idx: usize) {
+    if matches!(&st.rename, Some(r) if r.shot_id == st.shots[idx].meta.id) {
+        super::shot_dialogs::rename_row(ui, st, 260.0);
+        return;
+    }
+    let name = st.display_name(idx);
+    let resp = ui.add(egui::Label::new(egui::RichText::new(&name).strong()).sense(Sense::click())).on_hover_text("Double-click to rename (F2)");
+    if resp.double_clicked() {
+        st.begin_rename(idx);
+    }
+    if ui.add_enabled(st.can_rename(), egui::Button::new("Rename").small()).on_hover_text(st.tip("Rename this screenshot's file (annotations stay linked)", crate::hotkeys::Action::RenameShot)).on_disabled_hover_text("Renaming needs a project folder").clicked() {
+        st.begin_rename(idx);
+    }
+}
+
 /// Right half of "video + last screenshot".
 pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
     ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, Color32::from_gray(40)), egui::StrokeKind::Inside);
@@ -23,6 +39,13 @@ pub fn last_shot_pane(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
         super::focus::centered_text(ui, rect, "No screenshots yet", "Press S and drag a rectangle over the frame");
         return;
     };
+    // a slim strip with the screenshot's name (ready to type right after a capture); the image sits below it
+    let strip = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 28.0));
+    {
+        let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(strip.shrink2(Vec2::new(6.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        name_field(&mut sui, st, idx);
+    }
+    let rect = Rect::from_min_max(egui::pos2(rect.min.x, rect.min.y + 28.0), rect.max);
     let (iw, ih) = (st.shots[idx].meta.crop.w, st.shots[idx].meta.crop.h);
     let r = fit_rect(rect.shrink(6.0), iw as f32, ih as f32);
     let nearest = st.nearest_for(ui.ctx(), r.width(), iw);
@@ -89,17 +112,7 @@ fn header(ui: &mut egui::Ui, rect: Rect, st: &mut AppState, idx: usize) {
         st.select_shot(idx + 1);
         st.auto_return.cancel();
     }
-    let name = st.display_name(idx);
-    let name_resp = ui.add(egui::Label::new(egui::RichText::new(&name).strong()).sense(Sense::click())).on_hover_text("Double-click to rename");
-    if name_resp.double_clicked() {
-        st.begin_rename(idx);
-    }
-    if ui.add_enabled(st.can_rename(), egui::Button::new("Rename").small()).on_hover_text("Rename this screenshot's file (annotations stay linked)").on_disabled_hover_text("Renaming needs a project folder").clicked() {
-        st.begin_rename(idx);
-    }
-    if matches!(&st.rename, Some(r) if r.shot_id == st.shots[idx].meta.id) && st.focus_mode == FocusMode::ScreenshotOnly {
-        super::shot_dialogs::rename_editor(ui.ctx(), st, name_resp.rect.left_bottom() + Vec2::new(0.0, 6.0), 320.0);
-    }
+    name_field(ui, st, idx);
     ui.separator();
     if ui.add_enabled(st.can_undo(idx), egui::Button::new("Undo")).on_hover_text(st.tip("Undo", crate::hotkeys::Action::Undo)).clicked() {
         st.undo(idx);

@@ -27,7 +27,7 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
         for t in Tool::ALL {
             let hint = match t {
                 Tool::Select => "Click an object to select it, drag to move, drag handles to resize",
-                Tool::Text => "Click on the image to place text and type right there (Esc or Ctrl+Enter to finish)",
+                Tool::Text => "Click on the image to place text and type right there (Esc or Ctrl+Enter to finish). On a video frame Text is the starting tool; clicking an existing annotation still selects and moves it.",
                 _ => "Drag on the image to draw",
             };
             if ui.add_sized([ui.available_width(), 26.0], egui::Button::new(t.label()).selected(st.editor.tool == t)).on_hover_text(hint).clicked() {
@@ -61,6 +61,18 @@ fn tools_section(ui: &mut egui::Ui, st: &mut AppState) {
         }
     });
 
+    if matches!(t, EditTarget::VideoFrame(_)) {
+        let src = st.can_copy_prev_annotations();
+        let tip = match src {
+            Some(f) => format!("Copy every annotation of the nearest earlier annotated frame (frame {f}) onto this frame, then edit them freely. One Undo removes them all.{}", st.settings.hotkeys.binding(crate::hotkeys::Action::CopyAnnotationsFromPrev).map(|b| format!(" ({})", b.pretty())).unwrap_or_default()),
+            None => "No earlier frame has annotations yet.".to_string(),
+        };
+        if ui.add_enabled(src.is_some(), egui::Button::new("Copy annotations from previous flag")).on_hover_text(tip).clicked() {
+            if let Err(e) = st.copy_prev_annotations() {
+                st.toast(e);
+            }
+        }
+    }
     selected_section(ui, st, t);
     objects_section(ui, st, t);
 }

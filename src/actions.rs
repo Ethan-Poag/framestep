@@ -178,6 +178,10 @@ impl AppState {
             Action::ViewVideoShot => self.set_focus_mode(FocusMode::VideoAndShot),
             Action::ViewShot => self.set_focus_mode(FocusMode::ScreenshotOnly),
             Action::ViewTiles => self.set_focus_mode(FocusMode::TileGrid),
+            Action::ExportShot if self.focus_mode == FocusMode::TileGrid && !self.tile_sel.is_empty() => {
+                let jpeg = self.settings.export.jpeg;
+                self.export_selected(jpeg);
+            }
             Action::ExportShot => {
                 if let Some(i) = self.selected.filter(|&i| i < self.shots.len()) {
                     let jpeg = self.settings.export.jpeg;
@@ -199,6 +203,20 @@ impl AppState {
                 self.welcome_open = !self.welcome_open;
             }
             Action::PrevShot | Action::NextShot => {}
+            Action::RenameShot => {
+                // tile view: the one selected tile; otherwise the screenshot that is open
+                let ids = self.tile_sel.ordered(&self.tile_order());
+                let idx = if self.focus_mode == FocusMode::TileGrid && ids.len() == 1 { self.shot_index(&ids[0]) } else { self.selected.filter(|&i| i < self.shots.len()) };
+                match idx {
+                    Some(i) => self.begin_rename(i),
+                    None => self.toast("No screenshot to rename"),
+                }
+            }
+            Action::CopyAnnotationsFromPrev => {
+                if let Err(e) = self.copy_prev_annotations() {
+                    self.toast(e);
+                }
+            }
             Action::ResetZoom => self.reset_zoom(),
         }
     }

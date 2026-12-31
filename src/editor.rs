@@ -89,6 +89,18 @@ pub struct Editor {
     pub saved_shot_tool: Option<Tool>,
     /// The user picked a tool while the video was still playing: keep it when the paused frame becomes the target.
     pub keep_tool_on_enter: bool,
+    /// Text tool on a video frame: a press landed on this text; if it turns out to be a click (no drag) the text is edited.
+    pub click_edit: Option<u32>,
+    /// What the right-click menu that is open refers to (set when the right button went down on the canvas).
+    pub ctx_hit: Option<CtxHit>,
+}
+
+/// The right-click menu target: the annotation under the pointer (if any) and where the pointer was, in image pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CtxHit {
+    pub target: EditTarget,
+    pub id: Option<u32>,
+    pub at: [f32; 2],
 }
 
 impl Editor {
@@ -155,6 +167,8 @@ impl Default for Editor {
             last_video_frame: None,
             saved_shot_tool: None,
             keep_tool_on_enter: false,
+            click_edit: None,
+            ctx_hit: None,
         }
     }
 }

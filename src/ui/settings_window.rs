@@ -111,6 +111,9 @@ fn general(ui: &mut egui::Ui, st: &mut AppState) {
             ui.radio_value(&mut s.after_capture, crate::settings::AfterCapture::OpenScreenshot, "Switch to the screenshot view");
         });
         ui.end_row();
+        ui.label("Name the screenshot");
+        ui.checkbox(&mut s.rename_after_capture, "Right after a capture, put the cursor in the name field (Enter keeps what you typed, Esc keeps the automatic name)");
+        ui.end_row();
         ui.label("Magnified pixels");
         ui.checkbox(&mut s.nearest_when_zoomed, "Nearest-neighbor when zoomed in past 100%").on_hover_text("Screenshots and video frames that are shown larger than their real size keep sharp, square pixels instead of being smoothed. At or below 100% smooth scaling is used. Never changes the saved pixels.");
         ui.end_row();

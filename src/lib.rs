@@ -19,6 +19,7 @@ pub mod project;
 pub mod render;
 pub mod settings;
 pub mod shot_ops;
+pub mod state_annot;
 pub mod shots;
 pub mod state_flags;
 pub mod state_ops;

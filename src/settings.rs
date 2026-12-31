@@ -216,6 +216,9 @@ pub struct Settings {
     pub skipped_version: Option<String>,
     /// After taking a screenshot: stay on the current view (default) or open the screenshot.
     pub after_capture: AfterCapture,
+    /// v0.3: right after a capture the new screenshot's name is ready to type (inline field in the screenshot header, or a
+    /// small bar over the video when no header is visible). Esc keeps the automatic name.
+    pub rename_after_capture: bool,
     /// Seconds before the screenshot view returns to the tile grid after a capture (0 = never).
     pub auto_return_secs: f64,
     pub last_folder: Option<String>,
@@ -241,6 +244,7 @@ impl Default for Settings {
             last_update_check: 0,
             skipped_version: None,
             after_capture: AfterCapture::Stay,
+            rename_after_capture: true,
             auto_return_secs: 20.0,
             last_folder: None,
             stamp: StampSettings::default(),

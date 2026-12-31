@@ -247,6 +247,7 @@ impl AppState {
                 self.toast(format!("Saved shot {} frame{}{}", crate::media::timebase::format_stamp_time(sec), fis, if exact { "" } else { " (taken from the fast preview conversion: the exact one was not ready)" }));
             }
         }
+        self.begin_rename_after_capture(idx);
         Ok(idx)
     }
 

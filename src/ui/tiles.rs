@@ -92,7 +92,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, st: &mut AppState) {
                     }
                     resp.context_menu(|ui| tile_menu(ui, st, i));
                     label.context_menu(|ui| tile_menu(ui, st, i));
-                    if renaming && st.focus_mode == FocusMode::TileGrid {
+                    if renaming && st.focus_mode == FocusMode::TileGrid && !st.rename.as_ref().map(|r| r.from_capture).unwrap_or(false) {
                         super::shot_dialogs::rename_editor(ui.ctx(), st, egui::pos2(r.left(), r.bottom() - 4.0), tile_w);
                     }
                 }

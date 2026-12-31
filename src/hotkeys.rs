@@ -37,10 +37,12 @@ pub enum Action {
     NextShot,
     OpenVideo,
     OpenFolder,
+    RenameShot,
+    CopyAnnotationsFromPrev,
 }
 
 impl Action {
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 33] = [
         Action::PlayPause,
         Action::StepBack,
         Action::StepForward,
@@ -72,6 +74,8 @@ impl Action {
         Action::NextShot,
         Action::OpenVideo,
         Action::OpenFolder,
+        Action::RenameShot,
+        Action::CopyAnnotationsFromPrev,
     ];
 
     pub fn label(self) -> &'static str {
@@ -107,6 +111,8 @@ impl Action {
             Action::NextShot => "Next screenshot (when the screenshots have focus)",
             Action::OpenVideo => "Open a video file",
             Action::OpenFolder => "Open a folder",
+            Action::RenameShot => "Rename the current / selected screenshot",
+            Action::CopyAnnotationsFromPrev => "Copy all annotations from the previous annotated frame onto this frame",
         }
     }
 
@@ -118,9 +124,9 @@ impl Action {
             Action::PlayPause | Action::StepBack | Action::StepForward | Action::StepBack10 | Action::StepForward10 | Action::FirstFrame | Action::LastFrame | Action::SpeedDown | Action::SpeedUp | Action::ToggleAudio => "Playback",
             Action::Capture | Action::Cancel | Action::ExportShot => "Screenshots",
             Action::AddFlag | Action::NextFlag | Action::PrevFlag => "Flags",
-            Action::Undo | Action::Redo | Action::DeleteSelected => "Annotations",
+            Action::Undo | Action::Redo | Action::DeleteSelected | Action::CopyAnnotationsFromPrev => "Annotations",
             Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp | Action::OpenVideo | Action::OpenFolder => "Window",
-            Action::PrevShot | Action::NextShot => "Screenshots",
+            Action::PrevShot | Action::NextShot | Action::RenameShot => "Screenshots",
         }
     }
 
@@ -161,6 +167,8 @@ impl Action {
             Action::NextShot => k(ArrowDown),
             Action::OpenVideo => kc(O),
             Action::OpenFolder => Some(KeyBinding { ctrl: true, shift: true, ..KeyBinding::new(O) }),
+            Action::RenameShot => k(F2),
+            Action::CopyAnnotationsFromPrev => Some(KeyBinding { ctrl: true, shift: true, ..KeyBinding::new(V) }),
         }
     }
 }
@@ -408,7 +416,7 @@ mod tests {
             let b = hk.binding(a).unwrap_or_else(|| panic!("{a:?} has no default"));
             assert!(seen.insert(b), "duplicate default binding {b:?}");
         }
-        assert_eq!(Action::ALL.len(), 31);
+        assert_eq!(Action::ALL.len(), 33);
     }
 
     #[test]

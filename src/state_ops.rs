@@ -11,6 +11,9 @@ pub struct RenameState {
     pub error: Option<String>,
     /// Give the text field keyboard focus (first frame).
     pub focus: bool,
+    /// Started by a capture (as opposed to F2 / double-click / menu): shown in the screenshot header when there is one,
+    /// else as a small bar over the video, never in the tile grid.
+    pub from_capture: bool,
 }
 
 /// A delete waiting for the user's confirmation.
@@ -82,8 +85,25 @@ impl AppState {
         }
         self.commit_inline_edit();
         self.flush_dirty();
+        self.auto_return.cancel();
         let text = self.display_name(idx);
-        self.rename = Some(RenameState { shot_id: self.shots[idx].meta.id.clone(), text, error: None, focus: true });
+        self.rename = Some(RenameState { shot_id: self.shots[idx].meta.id.clone(), text, error: None, focus: true, from_capture: false });
+    }
+
+    /// The rename that follows a capture: same editor, flagged so the layout decides where it is drawn. Never changes the layout.
+    pub fn begin_rename_after_capture(&mut self, idx: usize) {
+        if !self.settings.rename_after_capture || !self.can_rename() {
+            return;
+        }
+        self.begin_rename(idx);
+        if let Some(r) = &mut self.rename {
+            r.from_capture = true;
+        }
+    }
+
+    /// Is the screenshot header (with its inline name field) on screen for screenshot `idx`?
+    pub fn shot_header_visible(&self, idx: usize) -> bool {
+        !self.fullscreen && matches!(self.focus_mode, FocusMode::ScreenshotOnly | FocusMode::VideoAndShot) && self.selected == Some(idx)
     }
 
     /// Validate and apply the rename in progress. On an error the editor stays open with the message in `rename.error`.

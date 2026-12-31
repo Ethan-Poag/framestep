@@ -326,22 +326,20 @@ pub fn export_names(base: &str, label: ExportLabel, n: u32, ext: &str) -> (Strin
     (main, companion)
 }
 
-/// Smallest `N >= 1` such that none of `<base> clean N`, `<base> with notes N` and `<base> with notes N (clean)`
-/// (`.ext`) exists in `dir`: numbers never collide between the two labels.
-pub fn next_export_number(dir: &std::path::Path, base: &str, ext: &str) -> u32 {
+/// Smallest `N >= 1` such that neither `<base> <label> N.<ext>` nor (annotated exports) `<base> with notes N (clean).<ext>`
+/// exists in `dir`. Each label counts on its own: the first annotated export is always `with notes 1`.
+pub fn next_export_number(dir: &std::path::Path, base: &str, label: ExportLabel, ext: &str) -> u32 {
     (1u32..)
         .find(|&n| {
-            [ExportLabel::Clean, ExportLabel::WithNotes].iter().all(|&l| {
-                let (a, b) = export_names(base, l, n, ext);
-                !dir.join(a).exists() && b.map(|b| !dir.join(b).exists()).unwrap_or(true)
-            })
+            let (a, b) = export_names(base, label, n, ext);
+            !dir.join(a).exists() && b.map(|b| !dir.join(b).exists()).unwrap_or(true)
         })
         .unwrap()
 }
 
-/// Kept for compatibility: same as `next_export_number`.
+/// Kept for compatibility: the number the next `with notes` export gets.
 pub fn next_notes_number(dir: &std::path::Path, stem: &str, ext: &str) -> u32 {
-    next_export_number(dir, stem, ext)
+    next_export_number(dir, stem, ExportLabel::WithNotes, ext)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -373,8 +371,9 @@ pub fn export_beside_virgin(base: &image::RgbaImage, shot: &crate::shots::Shot, 
         None
     };
     let base_name = base_of_stem(virgin_stem, shot.stamp_burned_in);
-    let n = next_export_number(dir, &base_name, ext);
-    let (main_name, companion_name) = export_names(&base_name, export_label(shot), n, ext);
+    let label = export_label(shot);
+    let n = next_export_number(dir, &base_name, label, ext);
+    let (main_name, companion_name) = export_names(&base_name, label, n, ext);
     let annotated = dir.join(main_name);
     let clean_path = clean_bytes.as_ref().and(companion_name).map(|c| dir.join(c));
     let write_new = |path: &std::path::Path, bytes: &[u8]| -> Result<(), String> {

@@ -66,8 +66,75 @@ pub fn rename_editor(ctx: &egui::Context, st: &mut AppState, pos: Pos2, width: f
     }
 }
 
+/// The editing row shared by the screenshot header and the capture bar: text field + ".png" suffix + OK / Cancel and the
+/// error text. Enter or OK renames, Esc or Cancel closes without changes. Returns nothing; it updates `st.rename`.
+pub fn rename_row(ui: &mut egui::Ui, st: &mut AppState, field_width: f32) {
+    let Some(r) = st.rename.clone() else { return };
+    let suffix = st.shot_index(&r.shot_id).map(|i| st.name_suffix(i)).unwrap_or(".png");
+    let mut text = r.text.clone();
+    let (mut commit, mut cancel) = (false, false);
+    let field_id = egui::Id::NULL.with("rename-inline-text");
+    let mut out = egui::TextEdit::singleline(&mut text).id(field_id).desired_width(field_width).hint_text("name").show(ui);
+    if r.focus {
+        out.response.request_focus();
+        let n = text.chars().count();
+        out.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+        out.state.store(ui.ctx(), field_id);
+    }
+    if out.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        commit = true;
+    }
+    if out.response.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        cancel = true;
+    }
+    ui.label(suffix);
+    if ui.button("OK").on_hover_text("Rename (Enter)").clicked() {
+        commit = true;
+    }
+    if ui.button("Cancel").on_hover_text("Keep the current name (Esc)").clicked() {
+        cancel = true;
+    }
+    if let Some(e) = &r.error {
+        ui.colored_label(Color32::from_rgb(255, 110, 110), e);
+    }
+    if cancel {
+        st.rename = None;
+        return;
+    }
+    if let Some(cur) = &mut st.rename {
+        if cur.text != text {
+            cur.text = text;
+            cur.error = None;
+        }
+        cur.focus = false;
+    }
+    if commit {
+        st.commit_rename();
+    }
+}
+
+/// Compact rename bar over the top of the window, for a rename that has no header to live in (video only, full screen,
+/// tile grid right after a capture). The layout underneath is not touched.
+pub fn rename_bar(ctx: &egui::Context, st: &mut AppState) {
+    let Some(r) = st.rename.clone() else { return };
+    let Some(idx) = st.shot_index(&r.shot_id) else { return };
+    let tile_popup = st.focus_mode == crate::app::FocusMode::TileGrid && !r.from_capture;
+    if st.shot_header_visible(idx) || tile_popup {
+        return;
+    }
+    egui::Area::new(egui::Id::NULL.with("rename-bar")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 44.0]).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).fill(Color32::from_rgb(24, 40, 66)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(if r.from_capture { "Screenshot saved - name it:" } else { "Rename screenshot:" }).strong().color(Color32::WHITE));
+                rename_row(ui, st, 300.0);
+            });
+        });
+    });
+}
+
 /// Delete confirmation and notices; call once per frame.
 pub fn show(ctx: &egui::Context, st: &mut AppState) {
+    rename_bar(ctx, st);
     if let Some(req) = st.delete_req.clone() {
         let n = req.ids.len();
         let mut act = None;

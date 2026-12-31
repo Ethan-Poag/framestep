@@ -110,6 +110,8 @@ pub struct AppState {
     pub delete_req: Option<crate::state_ops::DeleteRequest>,
     /// A message the user must acknowledge (e.g. files that could not be moved to the Recycle Bin).
     pub notice: Option<(String, String)>,
+    /// Annotations put on the clipboard by the right-click menu ("Copy").
+    pub annotation_clipboard: Vec<crate::annotations::Annotation>,
     /// Moves one file to the Recycle Bin / Trash (replaceable in tests).
     pub trasher: fn(&std::path::Path) -> Result<(), String>,
     /// Last annotation overlay texture (vectors rendered at screen resolution) and the parameters it was rendered for.
@@ -380,6 +382,7 @@ impl FrameStepApp {
             rename: None,
             delete_req: None,
             notice: None,
+            annotation_clipboard: vec![],
             trasher: crate::shot_ops::trash_file,
             overlay_cache: None,
             editor: Default::default(),

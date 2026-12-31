@@ -3,7 +3,7 @@
 
 use crate::annotations::{dist, Kind, Pt};
 use crate::app::AppState;
-use crate::editor::{DragOp, EditTarget, Tool};
+use crate::editor::{CtxHit, DragOp, EditTarget, Tool};
 use egui::{Color32, Key, Modifiers, Pos2, Rect, Response, Stroke, Vec2};
 
 /// Where the image is on screen: `r` is the whole image (points), `pane` the visible clip, `scale` points per image pixel.
@@ -43,10 +43,100 @@ pub fn interact(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState, t
     if st.editor.inline_edit.is_none() {
         used_double = handle_pointer(ui, resp, g, st, t);
     }
+    if st.editor.inline_edit.is_none() {
+        // right-click: the menu belongs to the annotation under the pointer, whatever tool is active and without
+        // having to select it first (it is highlighted so it is clear which one the menu acts on)
+        if resp.secondary_clicked() {
+            let hit = g.r.intersect(g.pane);
+            if let Some(pp) = ui.input(|i| i.pointer.latest_pos()).filter(|p| hit.contains(*p)) {
+                let p = g.to_img(pp);
+                let id = st.hit_annotation(t, p, 6.0 / g.scale);
+                if id.is_some() {
+                    st.editor.selected = id;
+                }
+                st.editor.ctx_hit = Some(CtxHit { target: t, id, at: p });
+            } else {
+                st.editor.ctx_hit = Some(CtxHit { target: t, id: None, at: [g.r.width() / g.scale / 2.0, g.r.height() / g.scale / 2.0] });
+            }
+        }
+        resp.context_menu(|ui| context_menu(ui, st, t));
+    }
     if st.editor.inline_edit.is_some() && st.editor.inline_target == Some(t) {
         inline_editor(ui, g, st, t);
     }
     used_double
+}
+
+fn key_hint(st: &AppState, a: crate::hotkeys::Action) -> String {
+    st.settings.hotkeys.binding(a).map(|b| format!("   ({})", b.pretty())).unwrap_or_default()
+}
+
+/// Right-click menu of the canvas: Delete / Duplicate / Copy for the annotation that was clicked, Paste, and on a
+/// video frame "Copy annotations from previous flag".
+fn context_menu(ui: &mut egui::Ui, st: &mut AppState, t: EditTarget) {
+    let Some(c) = st.editor.ctx_hit.filter(|c| c.target == t) else {
+        ui.close();
+        return;
+    };
+    let id = c.id.filter(|id| st.anns_of(t).iter().any(|a| a.id == *id));
+    if let Some(id) = id {
+        let label = st.anns_of(t).iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or_default();
+        ui.label(egui::RichText::new(label).weak());
+        if ui.button("Delete").clicked() {
+            st.delete_annotation(t, id);
+            ui.close();
+        }
+        if ui.button("Duplicate").clicked() {
+            st.duplicate_annotation(t, id);
+            ui.close();
+        }
+        if ui.button("Copy").clicked() {
+            st.copy_annotation(t, id);
+            ui.close();
+        }
+        ui.separator();
+    }
+    let can_paste = !st.annotation_clipboard.is_empty();
+    if ui.add_enabled(can_paste, egui::Button::new("Paste here")).on_disabled_hover_text("Copy an annotation first").clicked() {
+        st.paste_annotations(t, Some(c.at));
+        ui.close();
+    }
+    if matches!(t, EditTarget::VideoFrame(_)) {
+        let src = st.can_copy_prev_annotations();
+        let label = match src {
+            Some(f) => format!("Copy annotations from previous flag (frame {f}){}", key_hint(st, crate::hotkeys::Action::CopyAnnotationsFromPrev)),
+            None => "Copy annotations from previous flag".to_string(),
+        };
+        if ui.add_enabled(src.is_some(), egui::Button::new(label)).on_disabled_hover_text("No earlier frame has annotations").clicked() {
+            if let Err(e) = st.copy_prev_annotations() {
+                st.toast(e);
+            }
+            ui.close();
+        }
+    }
+}
+
+/// Select-tool press: grab a handle of the selected object, else the topmost object under the pointer (it becomes
+/// selected and draggable). Returns whether something was grabbed.
+fn grab(st: &mut AppState, g: Geo, t: EditTarget, pp: Pos2, p: Pt, tol: f32) -> bool {
+    st.editor.drag = None;
+    st.editor.drag_snapshotted = false;
+    st.editor.click_edit = None;
+    if let Some(i) = st.selected_ann_index(t) {
+        let short = st.short_of(t);
+        for (hi, h) in st.anns_of(t)[i].handles(short).iter().enumerate() {
+            let hs = g.to_screen(*h);
+            if dist([pp.x, pp.y], [hs.x, hs.y]) < 9.0 {
+                st.editor.drag = Some(DragOp::Handle(hi));
+                return true;
+            }
+        }
+    }
+    if st.select_at(t, p, tol).is_some() {
+        st.editor.drag = Some(DragOp::Move);
+        return true;
+    }
+    false
 }
 
 fn handle_pointer(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState, t: EditTarget) -> bool {
@@ -69,34 +159,19 @@ fn handle_pointer(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState,
             let p = g.to_img(pp);
             match tool {
                 Tool::Select => {
-                    st.editor.drag = None;
-                    st.editor.drag_snapshotted = false;
-                    if let Some(i) = st.selected_ann_index(t) {
-                        let short = st.short_of(t);
-                        for (hi, h) in st.anns_of(t)[i].handles(short).iter().enumerate() {
-                            let hs = g.to_screen(*h);
-                            if dist([pp.x, pp.y], [hs.x, hs.y]) < 9.0 {
-                                st.editor.drag = Some(DragOp::Handle(hi));
-                                break;
-                            }
-                        }
-                    }
-                    if st.editor.drag.is_none() && st.select_at(t, p, tol).is_some() {
-                        st.editor.drag = Some(DragOp::Move);
-                    }
+                    grab(st, g, t, pp, p, tol);
                 }
                 Tool::Text => match t {
                     // video frame: Text stays the tool, so the next click places the next text; a click on an existing
                     // text edits that text instead of stacking a new one on it
                     EditTarget::VideoFrame(_) => {
-                        let hit_text = st.select_at(t, p, tol).filter(|&i| matches!(st.anns_of(t)[i].kind, Kind::Text { .. }));
-                        match hit_text {
-                            Some(i) => {
-                                let id = st.anns_of(t)[i].id;
-                                st.begin_inline_edit(t, id);
-                            }
-                            None => {
-                                st.begin_inline_new(t, p);
+                        // pressing on an existing annotation picks it up exactly like the Select tool (move, resize
+                        // by a handle); a plain click on a text edits it; only empty canvas starts a new text
+                        if !grab(st, g, t, pp, p, tol) {
+                            st.begin_inline_new(t, p);
+                        } else if let Some(i) = st.selected_ann_index(t) {
+                            if matches!(st.anns_of(t)[i].kind, Kind::Text { .. }) {
+                                st.editor.click_edit = Some(st.anns_of(t)[i].id);
                             }
                         }
                     }
@@ -145,6 +220,7 @@ fn handle_pointer(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState,
             } else if let (Some(op), Some(i)) = (st.editor.drag, st.selected_ann_index(t)) {
                 let d = resp.drag_delta();
                 if d != Vec2::ZERO {
+                    st.editor.click_edit = None; // it was a drag, not a click
                     if !st.editor.drag_snapshotted {
                         st.edit_snapshot(t);
                         st.editor.drag_snapshotted = true;
@@ -162,6 +238,10 @@ fn handle_pointer(ui: &mut egui::Ui, resp: &Response, g: Geo, st: &mut AppState,
     }
     // a plain click (press + release without moving) ends the gesture too: egui reports it as a click, not a drag
     if resp.drag_stopped() || resp.clicked() {
+        if let (true, Some(id)) = (resp.clicked(), st.editor.click_edit.take()) {
+            st.begin_inline_edit(t, id);
+        }
+        st.editor.click_edit = None;
         if let Some(did) = st.editor.draft.take() {
             // discard accidental clicks (tiny shapes) and their undo step
             let short = st.short_of(t);
