@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+vernum="${ver%%-*}"   # 0.3.0-dev -> 0.3.0 (numeric part for the Windows version resource)
 NSIS_HOME="${NSIS_HOME:-$HOME/tools/nsis/usr}"
 export NSISDIR="${NSISDIR:-$NSIS_HOME/share/nsis}"
 MAKENSIS="${MAKENSIS:-$(command -v makensis || echo "$NSIS_HOME/bin/makensis")}"
@@ -23,7 +24,7 @@ mkdir -p dist/stage/licenses && cp licenses/* dist/stage/licenses/
 cp LICENSE dist/stage/LICENSE.txt
 
 out="dist/FrameStep-Setup-v${ver}.exe"
-( cd installer && "$MAKENSIS" -V2 -DVERSION="$ver" -DSTAGE="../dist/stage" -DOUTFILE="../$out" framestep.nsi )
+( cd installer && "$MAKENSIS" -V2 -DVERSION="$ver" -DVERSION_NUM="$vernum" -DSTAGE="../dist/stage" -DOUTFILE="../$out" framestep.nsi )
 
 # stable, unversioned name for the website's "latest download" button (identical copy of the installer)
 cp "$out" dist/FrameStep-Setup.exe

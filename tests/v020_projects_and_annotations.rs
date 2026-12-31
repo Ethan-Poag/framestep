@@ -90,7 +90,7 @@ fn stamp_ann(text: &str) -> Annotation {
 
 #[test]
 fn version_and_defaults() {
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.2.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.3.0-dev");
     assert_eq!(DEFAULT_TEXT_SIZE, 3.0);
     assert_eq!(framestep::state_shots::AUTO_STAMP_FRAC, 0.03);
     assert!((text_frac(3.0) - 0.03).abs() < 1e-7);
