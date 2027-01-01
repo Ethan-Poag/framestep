@@ -1,0 +1,16 @@
+# v0.3.1: Save in full screen (button in the overlay, toast over the video, still full screen).
+sleep 6
+click 497 509          # "Move & Open"
+sleep 6
+focus
+key F11
+sleep 1.5
+move 700 500
+sleep 0.3
+move 720 520
+sleep 0.3
+shot $OUT_fs_before.png
+key s ctrl
+sleep 0.6
+move 730 525
+shot $OUT_fs_after.png

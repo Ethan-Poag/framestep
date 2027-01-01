@@ -1,0 +1,16 @@
+# v0.3.1: the Save button in the top bar. Open the video (project flow), add a flag with a label, show the
+# button before saving, then Ctrl+S and show the green "Saved" toast and the checkmark on the button.
+sleep 6
+click 497 509          # "Move & Open"
+sleep 6
+focus
+click 700 300
+key f
+sleep 1
+type breach
+key Return
+sleep 1
+shot $OUT_save_button.png
+key s ctrl
+sleep 0.6
+shot $OUT_save_confirmation.png

@@ -36,13 +36,45 @@ pub struct Project {
     pub folder: PathBuf,
 }
 
+/// Write `bytes` to `path` through a temp file + rename, flushing the data to disk (`fsync`) before the rename and,
+/// where the platform allows it (Unix), the parent directory afterwards so the rename itself survives a power cut.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    let write = || -> io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    };
+    if let Err(e) = write().and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_parent_dir(path);
+    Ok(())
+}
+
+/// `fsync` the folder that holds `path` (Unix only: Windows cannot open a directory as a file, and NTFS journals the rename).
+pub(crate) fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// `fsync` an existing file without changing it (used by Save for files that have nothing new to write).
+pub(crate) fn sync_existing(path: &Path) -> io::Result<()> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path).and_then(|f| f.sync_all())?;
+    sync_parent_dir(path);
+    Ok(())
 }
 
 impl Project {

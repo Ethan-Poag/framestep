@@ -174,6 +174,7 @@ impl AppState {
             }
             Action::OpenVideo => self.open_video_dialog(),
             Action::OpenFolder => self.pick_folder(),
+            Action::Save => self.request_save(),
             Action::ViewVideo => self.set_focus_mode(FocusMode::VideoOnly),
             Action::ViewVideoShot => self.set_focus_mode(FocusMode::VideoAndShot),
             Action::ViewShot => self.set_focus_mode(FocusMode::ScreenshotOnly),

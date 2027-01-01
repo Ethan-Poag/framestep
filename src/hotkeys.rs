@@ -39,10 +39,11 @@ pub enum Action {
     OpenFolder,
     RenameShot,
     CopyAnnotationsFromPrev,
+    Save,
 }
 
 impl Action {
-    pub const ALL: [Action; 33] = [
+    pub const ALL: [Action; 34] = [
         Action::PlayPause,
         Action::StepBack,
         Action::StepForward,
@@ -76,6 +77,7 @@ impl Action {
         Action::OpenFolder,
         Action::RenameShot,
         Action::CopyAnnotationsFromPrev,
+        Action::Save,
     ];
 
     pub fn label(self) -> &'static str {
@@ -113,6 +115,7 @@ impl Action {
             Action::OpenFolder => "Open a folder",
             Action::RenameShot => "Rename the current / selected screenshot",
             Action::CopyAnnotationsFromPrev => "Copy all annotations from the previous annotated frame onto this frame",
+            Action::Save => "Save everything now (project, annotations, settings)",
         }
     }
 
@@ -125,7 +128,7 @@ impl Action {
             Action::Capture | Action::Cancel | Action::ExportShot => "Screenshots",
             Action::AddFlag | Action::NextFlag | Action::PrevFlag => "Flags",
             Action::Undo | Action::Redo | Action::DeleteSelected | Action::CopyAnnotationsFromPrev => "Annotations",
-            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp | Action::OpenVideo | Action::OpenFolder => "Window",
+            Action::ViewVideo | Action::ViewVideoShot | Action::ViewShot | Action::ViewTiles | Action::OpenSettings | Action::ToggleFullscreen | Action::ResetZoom | Action::ShowHelp | Action::OpenVideo | Action::OpenFolder | Action::Save => "Window",
             Action::PrevShot | Action::NextShot | Action::RenameShot => "Screenshots",
         }
     }
@@ -169,6 +172,7 @@ impl Action {
             Action::OpenFolder => Some(KeyBinding { ctrl: true, shift: true, ..KeyBinding::new(O) }),
             Action::RenameShot => k(F2),
             Action::CopyAnnotationsFromPrev => Some(KeyBinding { ctrl: true, shift: true, ..KeyBinding::new(V) }),
+            Action::Save => kc(S),
         }
     }
 }
@@ -416,7 +420,7 @@ mod tests {
             let b = hk.binding(a).unwrap_or_else(|| panic!("{a:?} has no default"));
             assert!(seen.insert(b), "duplicate default binding {b:?}");
         }
-        assert_eq!(Action::ALL.len(), 33);
+        assert_eq!(Action::ALL.len(), 34);
     }
 
     #[test]

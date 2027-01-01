@@ -7,6 +7,7 @@ pub mod project_dialogs;
 pub mod flags_panel;
 pub mod fullscreen;
 pub mod focus;
+pub mod save_button;
 pub mod settings_window;
 pub mod shot_dialogs;
 pub mod shot_view;

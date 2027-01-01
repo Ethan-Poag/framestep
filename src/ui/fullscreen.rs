@@ -35,6 +35,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     }
     super::timeline::flag_editor_window(&ctx, st);
     super::focus::draw_toast(ui, rect, st, if visible { 120.0 } else { 40.0 });
+    super::save_button::draw_save_toast(ui, rect, st, if visible { 160.0 } else { 80.0 });
 }
 
 fn overlay(ctx: &egui::Context, rect: egui::Rect, st: &mut AppState) {
@@ -79,6 +80,9 @@ fn overlay(ctx: &egui::Context, rect: egui::Rect, st: &mut AppState) {
                     }
                     if ui.button("Capture").on_hover_text(&tip_cap).clicked() {
                         st.begin_capture();
+                    }
+                    if super::save_button::button(ui, st) {
+                        st.request_save();
                     }
                     if ui.add_enabled(st.fs_view.is_zoomed(), egui::Button::new("Fit")).on_hover_text(&tip_fit).clicked() {
                         st.fs_view.reset();

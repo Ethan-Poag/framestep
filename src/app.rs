@@ -164,6 +164,8 @@ pub struct AppState {
     /// Moving failed (nothing was changed): offer the verified copy instead.
     pub move_failure: Option<crate::state_open::MoveFailure>,
     pub video_dialog: Option<Receiver<Option<PathBuf>>>,
+    /// The Save button / Ctrl+S: request flag, confirmation and failures.
+    pub save: crate::state_save::SaveUi,
 }
 
 /// (shot id, revision, canvas w, h, scale x, scale y, offset x, offset y) in hundredths.
@@ -418,6 +420,7 @@ impl FrameStepApp {
             move_confirm: None,
             move_failure: None,
             video_dialog: None,
+            save: Default::default(),
         };
         st.sync_editor_from_settings();
         st.welcome_open = st.settings.show_welcome;
@@ -437,6 +440,21 @@ impl FrameStepApp {
 
     /// Dispatch key presses through the rebindable hotkey map.
     fn hotkeys(&mut self, ctx: &egui::Context) {
+        // Save is the one shortcut that also works while typing (a text field or the in-place editor has focus): the
+        // text being typed is committed first. It uses the rebindable binding, so only a Ctrl/Alt/Shift combination that
+        // the user chose can fire it - a plain letter bound to Save would type instead.
+        if self.st.rebinding.is_none() {
+            if let Some(b) = self.st.settings.hotkeys.binding(Action::Save) {
+                let typing = ctx.egui_wants_keyboard_input() || self.st.editor.inline_edit.is_some();
+                let hit = ctx.input(|i| {
+                    i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                        if b.matches(*key, modifiers.command, modifiers.shift, modifiers.alt)))
+                });
+                if hit && typing && (b.ctrl || b.alt) {
+                    self.st.request_save();
+                }
+            }
+        }
         // typing (also in the in-place canvas editor) must never trigger single-key hotkeys
         if self.st.rebinding.is_some() || ctx.egui_wants_keyboard_input() || self.st.editor.inline_edit.is_some() {
             return;
@@ -512,6 +530,15 @@ impl FrameStepApp {
         self.dock = d;
     }
 
+    /// The Save button: the same flush as `on_exit` (layout included), then the confirmation / error state is set.
+    /// Nothing about the window layout, view mode or full-screen state changes.
+    pub fn save_now(&mut self) -> Vec<crate::state_save::SaveFailure> {
+        if let Some(v) = crate::ui::layout_to_json(&self.dock) {
+            self.st.settings.layout = Some(v);
+        }
+        self.st.save_now()
+    }
+
     /// Everything `on_exit` does: save pending edits, the layout and the settings.
     pub fn save_all(&mut self) {
         self.st.flush_dirty();
@@ -549,6 +576,9 @@ impl FrameStepApp {
     /// One UI pass (what `eframe::App::ui` does; separate so tests can drive it with synthetic input).
     pub fn run_ui(&mut self, ui: &mut egui::Ui) {
         self.run_ui_inner(ui);
+        if self.st.save.requested {
+            self.save_now();
+        }
         // egui closes a menu on Esc before our hotkeys run: remember whether one was open at the end of the last pass
         self.popup_open_prev = egui::Popup::is_any_open(ui.ctx());
     }
@@ -603,7 +633,7 @@ impl FrameStepApp {
         if self.st.project.as_ref().map(|p| p.is_project_layout()).unwrap_or(false) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(AppState::RESCAN_INTERVAL));
         }
-        if self.st.auto_return.pending() || self.st.toast.is_some() || self.st.settings_dirty_since.is_some() {
+        if self.st.auto_return.pending() || self.st.toast.is_some() || self.st.settings_dirty_since.is_some() || self.st.save.flash_active(now) || self.st.save.toast_active(now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.st.poll_update();
@@ -638,6 +668,11 @@ impl FrameStepApp {
                     let tip = self.st.tip("Open Folder…", Action::OpenFolder);
                     if ui.button(tip).clicked() {
                         self.st.pick_folder();
+                        ui.close();
+                    }
+                    let tip = self.st.tip("Save", Action::Save);
+                    if ui.button(tip).clicked() {
+                        self.st.request_save();
                         ui.close();
                     }
                     let tip = self.st.tip("Settings…", Action::OpenSettings);
@@ -688,6 +723,13 @@ impl FrameStepApp {
                         self.st.about_open = true;
                         ui.close();
                     }
+                });
+                // always visible, right-aligned: it takes no room from the panels below
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::ui::save_button::button(ui, &self.st) {
+                        self.st.request_save();
+                    }
+                    crate::ui::save_button::status_label(ui, &self.st);
                 });
             });
         });

@@ -67,6 +67,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut AppState) {
     };
     ui.painter().rect_stroke(active.shrink(1.0), 0.0, egui::Stroke::new(2.0, Color32::from_rgb(60, 140, 220)), egui::StrokeKind::Inside);
     draw_toast(ui, rect, st, 28.0);
+    super::save_button::draw_save_toast(ui, rect, st, 68.0);
 }
 
 pub fn draw_toast(ui: &egui::Ui, rect: Rect, st: &AppState, from_bottom: f32) {

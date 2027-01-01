@@ -31,15 +31,20 @@ impl AppState {
         self.saved_frame_count = if n > 0 { n } else { self.saved_frame_count };
     }
 
-    fn save_flags(&mut self) {
-        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+    /// Write the flags of the open video (legacy folders: `.framestep/videos/<file>.json`; projects: `framestep.json`).
+    /// `None` when there is nothing to write to (no video / no project), else the file written and the outcome.
+    pub(crate) fn write_flags(&self) -> Option<(std::path::PathBuf, std::io::Result<()>)> {
+        let (p, pr) = (self.player.as_ref()?, self.project.as_ref()?);
         if pr.is_project_layout() {
-            self.persist_project_data();
-            return;
+            return self.write_project_data();
         }
         let vd = VideoData { version: 1, file: p.file_name.clone(), frame_count: p.frame_count().max(self.saved_frame_count), flags: self.flags.items.clone() };
-        if let Err(e) = pr.save_video_data(&vd) {
-            let m = format!("Cannot save flags: {e}");
+        Some((pr.video_json(&vd.file), pr.save_video_data(&vd)))
+    }
+
+    fn save_flags(&mut self) {
+        if let Some((path, Err(e))) = self.write_flags() {
+            let m = format!("Cannot save {}: {e}", file_label(&path));
             self.toast(m);
         }
     }
@@ -47,9 +52,17 @@ impl AppState {
     /// Write `framestep.json` of a v0.2 project: flags, the auto-flag counter and all video-frame annotations
     /// (an annotation still being created - empty new text / shape draft - is left out). No-op for legacy folders.
     pub fn persist_project_data(&mut self) {
-        let (Some(p), Some(pr)) = (self.player.as_ref(), self.project.as_ref()) else { return };
+        if let Some((path, Err(e))) = self.write_project_data() {
+            let m = format!("Cannot save {}: {e}", file_label(&path));
+            self.toast(m);
+        }
+    }
+
+    /// The writing half of `persist_project_data`: `None` for legacy folders / no video, else the file and the outcome.
+    pub(crate) fn write_project_data(&self) -> Option<(std::path::PathBuf, std::io::Result<()>)> {
+        let (p, pr) = (self.player.as_ref()?, self.project.as_ref()?);
         if !pr.is_project_layout() {
-            return;
+            return None;
         }
         let mut d = pr.load_project_data().unwrap_or_else(|| crate::project::ProjectData::new(&p.file_name));
         d.frame_count = p.frame_count().max(self.saved_frame_count);
@@ -62,10 +75,7 @@ impl AppState {
             .map(|(f, v)| (*f, v.iter().filter(|a| Some(a.id) != pending).cloned().collect::<Vec<_>>()))
             .filter(|(_, v)| !v.is_empty())
             .collect();
-        if let Err(e) = pr.save_project_data(&d) {
-            let m = format!("Cannot save project: {e}");
-            self.toast(m);
-        }
+        Some((pr.project_file(), pr.save_project_data(&d)))
     }
 
     pub fn frame_time(&self, frame: usize) -> f64 {
@@ -152,4 +162,9 @@ impl AppState {
     pub fn flag_frame_has_annotations(&self, frame: usize) -> usize {
         self.frame_annotations.get(&frame).map(|v| v.len()).unwrap_or(0)
     }
+}
+
+/// "framestep.json" / "annotations.json": the name of a file for messages.
+pub fn file_label(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string())
 }
