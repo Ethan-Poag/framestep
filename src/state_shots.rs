@@ -314,7 +314,9 @@ impl AppState {
     pub fn save_meta(&mut self, idx: usize) {
         self.shots[idx].rev += 1;
         if let Some(pr) = &self.project {
-            if let Err(e) = pr.save_shot(&self.shots[idx].meta) {
+            let result = pr.save_shot(&self.shots[idx].meta);
+            self.note_shot_write(idx, result.is_ok());
+            if let Err(e) = result {
                 self.toast(format!("Cannot save: {e}"));
             }
         }

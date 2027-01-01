@@ -42,6 +42,8 @@ pub struct SaveUi {
     pub count: u64,
     /// Every file the last save wrote or synced (tests, report).
     pub last_files: Vec<PathBuf>,
+    /// Screenshot writes that failed earlier: (project folder, screenshot id, uuid).
+    pub(crate) failed_shots: Vec<(PathBuf, String, String)>,
 }
 
 impl SaveUi {
@@ -66,6 +68,16 @@ impl SaveUi {
 }
 
 impl AppState {
+    pub(crate) fn note_shot_write(&mut self, index: usize, ok: bool) {
+        let Some(project) = self.project.as_ref() else { return };
+        let shot = &self.shots[index].meta;
+        let f = (project.folder.clone(), shot.id.clone(), shot.uuid.clone());
+        self.save.failed_shots.retain(|x| x != &f);
+        if !ok {
+            self.save.failed_shots.push(f);
+        }
+    }
+
     /// Anything waiting for the autosave timer (or being typed) right now?
     pub fn has_unsaved_changes(&self) -> bool {
         let e = &self.editor;
@@ -74,7 +86,12 @@ impl AppState {
 
     /// Short status for the quiet indicator next to the Save button.
     pub fn save_status_text(&self) -> &'static str {
-        if self.save.error_active(self.now) {
+        let failed_shot = self.project.as_ref().map(|p| {
+            self.save.failed_shots.iter().any(|f| {
+                f.0 == p.folder && self.shots.iter().any(|e| e.meta.id == f.1 && e.meta.uuid == f.2)
+            })
+        }).unwrap_or(false);
+        if self.save.error_active(self.now) || failed_shot {
             "Not saved"
         } else if self.has_unsaved_changes() {
             "Saving\u{2026}"
@@ -97,6 +114,7 @@ impl AppState {
         self.commit_inline_edit();
         let mut failures: Vec<SaveFailure> = vec![];
         let mut files: Vec<PathBuf> = vec![];
+        let mut failure_files: Vec<PathBuf> = vec![];
         let mut fail = |file: PathBuf, e: &dyn std::fmt::Display| failures.push(SaveFailure { file, error: e.to_string() });
 
         // 2. Screenshot annotations: the record that is waiting for the debounce, then fsync every record file.
@@ -107,9 +125,38 @@ impl AppState {
                     match project.save_shot(&e.meta) {
                         Ok(()) => files.push(path),
                         Err(err) => {
+                            failure_files.push(path.clone());
                             fail(path, &err);
                             self.editor.dirty = Some((id, t)); // still unsaved: keep it queued for the autosave
                         }
+                    }
+                }
+            }
+            // Retry earlier failed writes too: never confirm while an older file is missing the latest edits.
+            let previous = std::mem::take(&mut self.save.failed_shots);
+            for f in previous {
+                if f.0 != project.folder {
+                    self.save.failed_shots.push(f);
+                    continue;
+                }
+                let Some(e) = self.shots.iter().find(|e| e.meta.id == f.1 && e.meta.uuid == f.2) else {
+                    continue; // the screenshot was deleted
+                };
+                let path = if project.is_project_layout() { project.manifest_path() } else { project.shot_json(&e.meta.id) };
+                if failure_files.contains(&path) {
+                    self.save.failed_shots.push(f);
+                    continue;
+                }
+                match project.save_shot(&e.meta) {
+                    Ok(()) => {
+                        if !files.contains(&path) {
+                            files.push(path);
+                        }
+                    }
+                    Err(err) => {
+                        failure_files.push(path.clone());
+                        fail(path, &err);
+                        self.save.failed_shots.push(f);
                     }
                 }
             }

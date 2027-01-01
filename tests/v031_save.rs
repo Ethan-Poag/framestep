@@ -318,3 +318,31 @@ fn the_save_button_is_drawn_and_a_click_on_it_saves() {
     assert!(hit, "clicking the Save button at the right of the top bar saves");
     assert!(r.app.st.save.ok.is_some());
 }
+
+#[test]
+fn save_retries_a_screenshot_whose_autosave_failed_earlier() {
+    let mut r = Rig::project("failed_autosave", 10);
+    let shot = r.shot_with_rect();
+    let manifest = r.proj().join("Screenshots/annotations.json");
+    let original = std::fs::read(&manifest).unwrap();
+    let tmp = manifest.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    r.app.st.flush_dirty();
+    assert_eq!(std::fs::read(&manifest).unwrap(), original);
+    assert_eq!(r.app.st.save_status_text(), "Not saved");
+
+    // While writing is still blocked, Save must report an error instead of confirming the old file.
+    let failures = r.app.save_now();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(r.app.st.save.error_text().contains("annotations.json"));
+    assert!(r.app.st.save.ok.is_none());
+
+    std::fs::remove_dir_all(&tmp).unwrap();
+    assert!(r.app.save_now().is_empty());
+    assert!(r.app.st.save.ok.is_some());
+    let saved: framestep::project::ShotManifest = serde_json::from_str(&r.manifest()).unwrap();
+    let meta = &r.app.st.shots[shot].meta;
+    assert_eq!(saved.shots.iter().find(|s| s.uuid == meta.uuid).unwrap(), meta);
+    assert_eq!(r.app.st.save_status_text(), "All changes saved");
+}

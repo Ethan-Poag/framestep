@@ -334,10 +334,14 @@ impl AppState {
     /// Write unsaved annotation edits to disk now.
     pub fn flush_dirty(&mut self) {
         if let Some((id, _)) = self.editor.dirty.take() {
-            if let (Some(pr), Some(e)) = (&self.project, self.shots.iter().find(|s| s.meta.id == id)) {
-                if let Err(err) = pr.save_shot(&e.meta) {
-                    let m = format!("Cannot save annotations: {err}");
-                    self.toast(m);
+            if let Some(index) = self.shots.iter().position(|s| s.meta.id == id) {
+                if let Some(pr) = &self.project {
+                    let result = pr.save_shot(&self.shots[index].meta);
+                    self.note_shot_write(index, result.is_ok());
+                    if let Err(err) = result {
+                        let m = format!("Cannot save annotations: {err}");
+                        self.toast(m);
+                    }
                 }
             }
         }
